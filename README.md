@@ -2,129 +2,156 @@
 
 > Lightweight On-Device Burmese (Myanmar) & English Function-Calling Suite
 
-[Model (Hey-Function-270M)](https://huggingface.co/thantzinphyo/Hey-Function-270M) • [Dataset (Hey-Function-Burmese)](https://huggingface.co/datasets/thantzinphyo/Hey-Function-Burmese) • [Base Model (FunctionGemma-270M)](https://huggingface.co/google/functiongemma-270m-it)
+[Model (Hey-Function-270M)](https://huggingface.co/thantzinphyo/Hey-Function-270M) · [Dataset (Hey-Function-Burmese)](https://huggingface.co/datasets/thantzinphyo/Hey-Function-Burmese) · [Base Model (FunctionGemma-270M)](https://huggingface.co/google/functiongemma-270m-it)
 
-Official open-source repository for training, fine-tuning, and evaluating lightweight on-device function-calling agents for Burmese, English, and code-switching natural language instructions.
+Open-source training, verification, and benchmarking suite for **Hey-Function-270M** — a 270M-parameter on-device function-calling model fine-tuned on 97,255 Burmese (Unicode), English, and Burmese–English code-switching examples across 96 real-world tools.
 
 ---
 
-### Benchmark Results (Held-out Test Set)
+## Repository Structure
 
-| Register / Language | Samples | Fn Acc (%) | Arg Acc (%) | Exact Match (EM) |
+```text
+Hey-Function-Burmese/
+├── train.py                                      # Single-GPU & 2x T4 DDP multi-turn fine-tuning pipeline
+├── evaluate.py                                   # 13-stage, 3-language, 2-GPU benchmark suite
+├── verify_dataset.py                             # Dataset integrity, zero-null, duplicate & template verifier
+├── run_kaggle_2xT4.py                            # End-to-end Kaggle 2x T4 train + benchmark runner
+├── stress_test_live.py                           # Local CPU / GPU real-world OOD Burmese stress tester
+├── notebooks/
+│   └── Hey_Function_Burmese_Kaggle_2xT4.ipynb    # Interactive Kaggle 2x T4 notebook
+├── benchmarks/                                   # Verified JSON evaluation reports (Base, 1K, 10K, 15-Distractor)
+├── requirements.txt
+└── LICENSE
+```
+
+---
+
+## Benchmark Results
+
+Evaluated with greedy decoding (`do_sample=False`) using `evaluate.py`. Full reports are in [`benchmarks/`](./benchmarks).
+
+### Overall Summary
+
+| Suite | Probes | Overall Pass | Tool Name | Full Exact | No-Call Abstain | False Positive |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Base Model (`functiongemma-270m-it`, 1K) | 1,132 | 38.87% | 44.68% | 28.32% | 82.35% | 17.19% |
+| Hey-Function-270M (1K, 5 distractors) | 1,132 | 99.47% | 99.56% | 99.34% | 100.00% | 0.00% |
+| Hey-Function-270M (Full 10K, 5 distractors) | 11,305 | 99.19% | 99.74% | 99.10% | 99.54% | 0.46% |
+| Hey-Function-270M (1K, 15 distractors OOD) | 1,132 | 99.47% | 99.67% | 99.34% | 100.00% | 0.00% |
+
+### Breakdown by Language
+
+| Language | Base (1K) | Fine-Tuned (1K) | Full 10K (11,305 probes) | 15-Distractor OOD (1K) |
 | :--- | :---: | :---: | :---: | :---: |
-| **English** | 71 | 69.0% | 67.6% | 67.6% |
-| **Burmese** | 47 | 44.7% | 44.7% | 44.7% |
-| **Code-Switch** | 73 | 52.1% | 52.1% | 52.1% |
-| **Overall** | **191** | **56.5%** | **56.0%** | **56.0%** |
+| English (`en`) | 53.09% | 99.23% | 98.63% | 98.97% |
+| Burmese (`my`) | 21.39% | 99.13% | 99.10% | 99.42% |
+| Code-Switch (`code_switch`) | 40.20% | 100.00% | 99.80% | 100.00% |
 
-- **Fn Acc (Function Accuracy):** Percentage of samples where all predicted tool names match ground truth.
-- **Arg Acc (Argument Accuracy):** Percentage of samples where tool names AND all arguments match ground truth.
-- **Exact Match (EM):** Strict end-to-end match.
+### Task & Multi-Turn Breakdown (Full 10K)
 
-### Per-Tool Accuracy
-*Evaluated at tool invocation level (minimum 3 samples):*
+| Task / Stage | Probes | Result |
+| :--- | :---: | :--- |
+| Single-turn single call | 5,451 | Name 99.60%, Full Exact 99.17% |
+| Single-turn parallel call | 2,233 | Name 99.91%, Full Exact 98.48%, Parallel F1 99.97% |
+| Single-turn no-call guard | 1,011 | Clean Abstain 99.60%, False Positive 0.40% |
+| Multi-turn 2A (tool summary) | 540 / 540 | Turn-1 Full 100.00%, Turn-2 Grounded 100.00% |
+| Multi-turn 2B (clarification) | 384 / 384 | Turn-1 Abstain 99.74%, Turn-2 Full 100.00% |
+| Multi-turn 2C (coreference) | 220 / 220 | Turn-1 Full 100.00%, Turn-2 Name 100.00% / Full 98.64% |
+| Multi-turn 2D (safety confirm) | 79 / 79 | Turn-1 Guard 94.94% (FP 5.06%), Turn-2 Full 100.00% |
+| Multi-turn 2D (safety cancel) | 82 / 82 | Turn-1 Guard 98.78%, Turn-2 Clean Abort 100.00% |
 
-| Tool Name | Correct | Total | Accuracy (%) |
-| :--- | :---: | :---: | :---: |
-| `turn_off_flashlight` | 12 | 12 | 100.0% |
-| `check_traffic` | 3 | 3 | 100.0% |
-| `open_website` | 4 | 4 | 100.0% |
-| `open_wifi_settings` | 8 | 9 | 88.9% |
-| `create_contact` | 30 | 35 | 85.7% |
-| `turn_on_flashlight` | 15 | 18 | 83.3% |
-| `navigate_to` | 13 | 16 | 81.2% |
-| `send_email` | 18 | 26 | 69.2% |
-| `show_map` | 17 | 29 | 58.6% |
-| `create_calendar_event` | 33 | 61 | 54.1% |
-| `set_volume_level` | 2 | 4 | 50.0% |
-| `play_music` | 12 | 26 | 46.2% |
-| `control_media` | 1 | 6 | 16.7% |
+Additional 10K metrics: Arg Key F1 `99.94%`, Arg Value Accuracy `99.54%`, Malformed Call Rate `0.00%` (1/11,305), speed `212.2 tok/s` (`144.0 ms/probe` on 2x Tesla T4).
 
 ---
 
-### Dataset Summary
+## Quickstart
 
-- **Total Samples:** 42,673 (38,833 Train / 3,840 Eval) across 61 mobile & edge tools.
-- **Language Composition:** English (15,898), Burmese (13,096), and Code-Switching (13,679).
-
----
-
-### Quick Start with Jupyter Notebook
-
-An end-to-end, all-in-one Jupyter notebook is available under `notebooks/`:
-
-- [`Hey_Function_270M_Training_and_Benchmark.ipynb`](notebooks/Hey_Function_270M_Training_and_Benchmark.ipynb)
-
-This notebook runs out of the box on **Kaggle** (Tesla T4 GPU) or **Google Colab**, containing the complete pipeline: data download, memory-efficient candidate collation, full 1-epoch training with chunked cross-entropy, and comprehensive evaluation.
-
----
-
-### Installation
+### 1. Install Dependencies
 
 ```bash
-git clone https://github.com/thantzinphyo-gg/Hey-Function-Burmese.git
-cd Hey-Function-Burmese
 pip install -r requirements.txt
 ```
 
-If accessing gated model weights, set your Hugging Face access token:
+### 2. Verify Dataset Integrity
 
 ```bash
-export HF_TOKEN="your_huggingface_token"
+python verify_dataset.py --train train.parquet --eval eval.parquet
+```
+
+### 3. Train (Single GPU or 2x Tesla T4 DDP)
+
+```bash
+# 2x T4 DDP (Global Batch Size = 32, ~4h 43m, Peak VRAM 12.79 GB / 14.56 GB)
+torchrun --nproc_per_node=2 train.py \
+  --model_id google/functiongemma-270m-it \
+  --train_path ./train.parquet \
+  --eval_path ./eval.parquet \
+  --output_dir ./functiongemma-270m-burmese \
+  --epochs 2 \
+  --batch_size 4 \
+  --grad_accum 4 \
+  --eval_batch_size 4 \
+  --precision fp16 \
+  --learning_rate 2e-5 \
+  --num_distractors 5 \
+  --eval_steps 1000 \
+  --max_eval_samples 2000 \
+  --resume_from_checkpoint auto
+```
+
+### 4. Benchmark & Compare
+
+```bash
+# Full 10,000-row validation (11,305 probes)
+python evaluate.py \
+  --model_path thantzinphyo/Hey-Function-270M \
+  --eval_path ./eval.parquet \
+  --max_samples 0 \
+  --num_distractors 5 \
+  --batch_size 16 \
+  --output_dir ./eval_ft_full10k
+
+# 15-Distractor OOD Stress Test
+python evaluate.py \
+  --model_path thantzinphyo/Hey-Function-270M \
+  --eval_path ./eval.parquet \
+  --max_samples 1000 \
+  --num_distractors 15 \
+  --batch_size 16 \
+  --output_dir ./eval_ft_stress15
+```
+
+### 5. Interactive Live Burmese Stress Test (CPU or GPU)
+
+```bash
+python stress_test_live.py --model_path thantzinphyo/Hey-Function-270M --tool_set hard30
+python stress_test_live.py --model_path thantzinphyo/Hey-Function-270M --interactive
 ```
 
 ---
 
-### Evaluation
+## Known Limitations & Safety
 
-Evaluate the pre-trained `Hey-Function-270M` model directly (dataset downloads automatically from Hugging Face if not found locally):
-
-```bash
-python evaluate.py --model_path thantzinphyo/Hey-Function-270M --samples 200
-```
-
----
-
-### Training Pipeline
-
-Fine-tune FunctionGemma using the memory-efficient `CleanCausalTrainer` architecture with chunked cross-entropy and response masking:
-
-```bash
-python train.py \
-    --model_id google/functiongemma-270m-it \
-    --output_dir ./functiongemma-270m-mm \
-    --batch_size 1 \
-    --grad_accum 32 \
-    --learning_rate 2e-5 \
-    --max_seq_length 2800 \
-    --epochs 1
-```
+- **Calendar Arithmetic:** Multi-week relative weekday expressions (e.g., "next Tuesday") show ~3.8% off-by-one-day error despite 100.00% tool-name accuracy; validate dates client-side.
+- **Wild Slang, Typos & Phonetic App Names:** On a separate 18-prompt wild Burmese OOD stress test (rough slang, missing tone marks like `ပိုပေး`, Burmese phonetic app names like `တယ်လီဂရမ်`), accuracy is 13/18 (72.2%, 8 tools) and 12/18 (66.7%, 30 tools). Normalize STT app names to Latin script and scope active tools to 5–15 per request.
+- **Function Router Only:** Designed strictly for tool routing; route open-domain Burmese QA to a general chat model.
+- **App-Level Confirmation:** Always enforce deterministic client UI confirmation before executing critical vehicle controls, emergency SOS, payments, or destructive actions.
 
 ---
 
-### Citation
+## License
+
+- **Codebase:** [Apache 2.0 License](./LICENSE)
+- **Dataset (`Hey-Function-Burmese`):** CC-BY-4.0
+- **Model (`Hey-Function-270M`):** [Gemma Terms of Use](https://ai.google.dev/gemma/terms)
+
+## Citation
 
 ```bibtex
-@misc{hey_270m_alpha_2026,
-  title={Hey-Function-270M: A Lightweight On-Device Burmese & English Function-Calling Agent},
+@misc{hey_function_burmese_2026,
+  title={Hey-Function-Burmese: A Lightweight On-Device Burmese & English Function-Calling Suite},
   author={Thant Zin Phyo},
   year={2026},
-  publisher={Hugging Face},
-  howpublished={\url{https://huggingface.co/thantzinphyo/Hey-Function-270M}}
-}
-
-@dataset{hey_function_burmese_2026,
-  title={Hey-Function-Burmese: A Burmese & English Function-Calling Dataset for Lightweight / Edge LLMs},
-  author={Thant Zin Phyo},
-  year={2026},
-  publisher={Hugging Face},
-  howpublished={\url{https://huggingface.co/datasets/thantzinphyo/Hey-Function-Burmese}}
+  howpublished={\url{https://github.com/thantzinphyo-gg/Hey-Function-Burmese}}
 }
 ```
-
----
-
-### License
-
-- Code & Model: [Apache 2.0 License](LICENSE), subject to Google's [Gemma Terms of Use](https://ai.google.dev/gemma/terms).
-- Dataset: [Creative Commons Attribution 4.0 International (CC-BY-4.0)](https://creativecommons.org/licenses/by/4.0/).

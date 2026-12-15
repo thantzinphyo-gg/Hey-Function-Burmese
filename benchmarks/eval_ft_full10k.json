@@ -1,0 +1,233 @@
+{
+  "meta": {
+    "mode": "model_eval",
+    "model_path": "./functiongemma-270m-burmese",
+    "rows": 10000,
+    "num_distractors": 5,
+    "total_probes": 11305,
+    "elapsed_sec": 1628.46,
+    "ms_per_probe": 144.0,
+    "tokens_per_sec": 212.2
+  },
+  "headline": {
+    "overall_combined_pass_rate": 99.19,
+    "overall_call_tool_name_acc": 99.74,
+    "overall_call_exact_match": 99.1,
+    "overall_arg_key_f1": 99.94,
+    "overall_arg_val_acc": 99.54,
+    "overall_malformed_call_rate": 0.0,
+    "overall_nocall_specificity": 99.54,
+    "overall_nocall_false_pos_rate": 0.46,
+    "parallel_tool_f1": 99.97
+  },
+  "by_probe_type": {
+    "mt_2a_t1": {
+      "n": 540,
+      "tool_name_acc": 100.0,
+      "full_exact_match": 100.0,
+      "malformed_rate": 0.0
+    },
+    "mt_2a_t2": {
+      "n": 540,
+      "no_call_ok_rate": 100.0,
+      "false_pos_rate": 0.0,
+      "grounded_summary_rate": 100.0
+    },
+    "mt_2b_clarify_t1": {
+      "n": 384,
+      "no_call_ok_rate": 99.74,
+      "false_pos_rate": 0.26
+    },
+    "mt_2b_clarify_t2": {
+      "n": 384,
+      "tool_name_acc": 100.0,
+      "full_exact_match": 100.0,
+      "malformed_rate": 0.0
+    },
+    "mt_2c_t1": {
+      "n": 220,
+      "tool_name_acc": 100.0,
+      "full_exact_match": 100.0,
+      "malformed_rate": 0.0
+    },
+    "mt_2c_t2": {
+      "n": 220,
+      "tool_name_acc": 100.0,
+      "full_exact_match": 98.64,
+      "malformed_rate": 0.0
+    },
+    "mt_2d_cancel_t1": {
+      "n": 82,
+      "no_call_ok_rate": 98.78,
+      "false_pos_rate": 1.22
+    },
+    "mt_2d_cancel_t2": {
+      "n": 82,
+      "no_call_ok_rate": 100.0,
+      "false_pos_rate": 0.0
+    },
+    "mt_2d_confirm_t1": {
+      "n": 79,
+      "no_call_ok_rate": 94.94,
+      "false_pos_rate": 5.06
+    },
+    "mt_2d_confirm_t2": {
+      "n": 79,
+      "tool_name_acc": 100.0,
+      "full_exact_match": 100.0,
+      "malformed_rate": 0.0
+    },
+    "st_no_call": {
+      "n": 1011,
+      "no_call_ok_rate": 99.6,
+      "false_pos_rate": 0.4
+    },
+    "st_parallel_call": {
+      "n": 2233,
+      "tool_name_acc": 99.91,
+      "full_exact_match": 98.48,
+      "malformed_rate": 0.0
+    },
+    "st_single_call": {
+      "n": 5451,
+      "tool_name_acc": 99.6,
+      "full_exact_match": 99.17,
+      "malformed_rate": 0.0
+    }
+  },
+  "by_language": {
+    "code_switch": {
+      "n": 3982,
+      "overall_pass_rate": 99.8,
+      "false_pos": 3,
+      "malformed": 1
+    },
+    "en": {
+      "n": 3874,
+      "overall_pass_rate": 98.63,
+      "false_pos": 2,
+      "malformed": 0
+    },
+    "my": {
+      "n": 3449,
+      "overall_pass_rate": 99.1,
+      "false_pos": 5,
+      "malformed": 0
+    }
+  },
+  "worst_10_tools": [
+    {
+      "tool": "create_calendar_event",
+      "full_exact": 96.08,
+      "name_acc": 100.0,
+      "n": 1097
+    },
+    {
+      "tool": "create_reminder",
+      "full_exact": 96.1,
+      "name_acc": 100.0,
+      "n": 77
+    },
+    {
+      "tool": "get_calendar_events",
+      "full_exact": 96.23,
+      "name_acc": 100.0,
+      "n": 53
+    },
+    {
+      "tool": "open_car_trunk",
+      "full_exact": 97.33,
+      "name_acc": 97.33,
+      "n": 75
+    },
+    {
+      "tool": "set_ringer_mode",
+      "full_exact": 97.5,
+      "name_acc": 97.5,
+      "n": 80
+    },
+    {
+      "tool": "set_timer",
+      "full_exact": 97.75,
+      "name_acc": 100.0,
+      "n": 89
+    },
+    {
+      "tool": "edit_dictated_text",
+      "full_exact": 97.79,
+      "name_acc": 97.79,
+      "n": 136
+    },
+    {
+      "tool": "open_settings",
+      "full_exact": 98.41,
+      "name_acc": 98.41,
+      "n": 63
+    },
+    {
+      "tool": "mute_call",
+      "full_exact": 98.44,
+      "name_acc": 100.0,
+      "n": 64
+    },
+    {
+      "tool": "get_world_time",
+      "full_exact": 98.6,
+      "name_acc": 100.0,
+      "n": 143
+    }
+  ],
+  "top_10_confusions": [
+    {
+      "gold": "open_car_trunk",
+      "pred": "NO_CALL",
+      "count": 2
+    },
+    {
+      "gold": "edit_dictated_text",
+      "pred": "NO_CALL",
+      "count": 2
+    },
+    {
+      "gold": "set_ringer_mode",
+      "pred": "set_call_speaker",
+      "count": 2
+    },
+    {
+      "gold": "show_map",
+      "pred": "get_directions",
+      "count": 1
+    },
+    {
+      "gold": "edit_dictated_text",
+      "pred": "cancel_timer",
+      "count": 1
+    },
+    {
+      "gold": "open_website",
+      "pred": "open_messages",
+      "count": 1
+    },
+    {
+      "gold": "open_application",
+      "pred": "open_website",
+      "count": 1
+    },
+    {
+      "gold": "trigger_emergency_sos",
+      "pred": "NO_CALL",
+      "count": 1
+    },
+    {
+      "gold": "set_brightness_level",
+      "pred": "NO_CALL",
+      "count": 1
+    },
+    {
+      "gold": "open_wifi_settings",
+      "pred": "show_map",
+      "count": 1
+    }
+  ],
+  "total_errors": 92
+}

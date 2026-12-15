@@ -1,5 +1,6 @@
-torch>=2.1.0
-transformers>=4.40.0
+torch>=2.2.0
+transformers>=4.51.0
+accelerate>=1.0.0
 pyarrow>=14.0.0
-huggingface-hub>=0.23.0
+huggingface-hub>=0.25.0
 tqdm>=4.66.0
