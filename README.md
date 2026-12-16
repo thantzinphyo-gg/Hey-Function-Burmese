@@ -12,14 +12,17 @@ Open-source training, verification, and benchmarking suite for **Hey-Function-27
 
 ```text
 Hey-Function-Burmese/
-├── train.py                                      # Single-GPU & 2x T4 DDP multi-turn fine-tuning pipeline
-├── evaluate.py                                   # 13-stage, 3-language, 2-GPU benchmark suite
+├── train.py                                      # Single-GPU & 2x T4 DDP multi-turn fine-tuning pipeline (v1.1)
+├── evaluate.py                                   # 13-stage, 3-language, 2-GPU benchmark + --e2e_multiturn (v1.1)
 ├── verify_dataset.py                             # Dataset integrity, zero-null, duplicate & template verifier
 ├── run_kaggle_2xT4.py                            # End-to-end Kaggle 2x T4 train + benchmark runner
 ├── stress_test_live.py                           # Local CPU / GPU real-world OOD Burmese stress tester
+├── tests/
+│   └── test_pipeline.py                          # Automated unit & regression tests (loss masking, CE, grounding, E2E)
 ├── notebooks/
 │   └── Hey_Function_Burmese_Kaggle_2xT4.ipynb    # Interactive Kaggle 2x T4 notebook
-├── benchmarks/                                   # Verified JSON evaluation reports (Base, 1K, 10K, 15-Distractor)
+├── benchmarks/                                   # Verified v1.0 JSON evaluation reports (Base, 1K, 10K, 15-Distractor)
+├── CHANGELOG.md
 ├── requirements.txt
 └── LICENSE
 ```
@@ -28,7 +31,7 @@ Hey-Function-Burmese/
 
 ## Benchmark Results
 
-Evaluated with greedy decoding (`do_sample=False`) using `evaluate.py`. Full reports are in [`benchmarks/`](./benchmarks).
+Evaluated with greedy decoding (`do_sample=False`) using `evaluate.py` (v1.0 turn-level benchmark; Full Exact Match uses semantic whitespace normalization and `1e-4` float tolerance, with strict integer/float type checks and case-sensitive strings — pass `--strict_strings` for byte-exact whitespace and `--e2e_multiturn` for live chained Turn-1 -> Turn-2 rollout). Full v1.0 JSON reports are in [`benchmarks/`](./benchmarks).
 
 ### Overall Summary
 
@@ -119,11 +122,21 @@ python evaluate.py \
   --num_distractors 15 \
   --batch_size 16 \
   --output_dir ./eval_ft_stress15
+
+# True End-to-End Multi-Turn Rollout (v1.1: chains actual Turn-1 output into Turn-2 + strict per-tool grounding)
+python evaluate.py \
+  --model_path thantzinphyo/Hey-Function-270M \
+  --eval_path ./eval.parquet \
+  --max_samples 1000 \
+  --num_distractors 5 \
+  --e2e_multiturn \
+  --output_dir ./eval_ft_e2e_v1_1
 ```
 
-### 5. Interactive Live Burmese Stress Test (CPU or GPU)
+### 5. Run Unit Tests & Live Burmese Stress Test (CPU or GPU)
 
 ```bash
+python tests/test_pipeline.py
 python stress_test_live.py --model_path thantzinphyo/Hey-Function-270M --tool_set hard30
 python stress_test_live.py --model_path thantzinphyo/Hey-Function-270M --interactive
 ```

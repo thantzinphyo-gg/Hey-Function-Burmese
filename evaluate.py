@@ -335,25 +335,132 @@ def arg_metrics_on_matched(
     return mk, pk, gk, mv
 
 
+# Per-tool factual grounding spec for 2A tool-response summaries (all 22 2A tools in Hey-Function-Burmese).
+# Every field listed under "required" MUST be grounded in the assistant summary; "optional" fields are
+# allowed to be paraphrased or transliterated (e.g., platform name "whatsapp" -> Burmese transliteration).
+GROUNDING_SPEC: Dict[str, Dict[str, Tuple[str, ...]]] = {
+    "calculate":                   {"required": ("result",),                               "optional": ("expression",)},
+    "check_battery_status":        {"required": ("battery_percent",),                      "optional": ("is_charging",)},
+    "check_car_status":            {"required": ("fuel_percent",),                         "optional": ("tire_pressure", "doors_locked")},
+    "check_exchange_or_gold_rate": {"required": ("rate",),                                 "optional": ("item",)},
+    "check_myanmar_calendar":      {"required": ("result",),                               "optional": ("query_type",)},
+    "check_sim_balance":           {"required": ("balance_mmk", "data_remaining_mb"),      "optional": ("operator",)},
+    "check_storage_space":         {"required": ("free_gb", "total_gb"),                   "optional": ()},
+    "check_traffic":               {"required": ("destination", "delay_minutes"),          "optional": ("status",)},
+    "control_smart_device":        {"required": ("device_name",),                          "optional": ("action", "value", "status")},
+    "convert_currency":            {"required": ("amount", "converted_amount"),            "optional": ("from_currency", "to_currency")},
+    "convert_units":               {"required": ("value", "converted_value"),              "optional": ("from_unit", "to_unit")},
+    "create_reminder":             {"required": ("title",),                                "optional": ("datetime", "status")},
+    "find_nearby_places":          {"required": ("nearest_name", "distance_km"),           "optional": ("category",)},
+    "get_calendar_events":         {"required": ("event_count", "next_event", "time"),     "optional": ("date",)},
+    "get_weather":                 {"required": ("location", "temperature_c", "humidity_percent"), "optional": ("condition",)},
+    "get_world_time":              {"required": ("city", "local_time"),                    "optional": ()},
+    "read_notifications":          {"required": ("unread_count", "sender", "preview"),     "optional": ("app",)},
+    "search_contact":              {"required": ("contact_name", "phone_number"),          "optional": ()},
+    "send_chat_message":           {"required": ("recipient",),                            "optional": ("platform", "status")},
+    "set_alarm":                   {"required": ("time",),                                 "optional": ("status",)},
+    "set_timer":                   {"required": ("duration_seconds",),                     "optional": ("status",)},
+    "translate_text":              {"required": ("translated_text",),                      "optional": ("source", "target_language")},
+}
+
+
+def _norm_ground_text(s: str) -> str:
+    s = s.translate(MY_TO_EN).replace(",", "").lower()
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _field_is_grounded(tool_name: str, key: str, val: Any, norm_reply: str) -> bool:
+    if val is None or val == "":
+        return True
+    sval = _norm_ground_text(str(val))
+    if sval.endswith(".0"):
+        sval = sval[:-2]
+
+    # Tool-specific unit / formatting equivalents
+    if tool_name == "set_timer" and key == "duration_seconds":
+        try:
+            sec = int(float(val))
+            candidates = [str(sec)]
+            if sec >= 60 and sec % 60 == 0:
+                candidates.append(str(sec // 60))
+            if sec >= 3600 and sec % 3600 == 0:
+                candidates.append(str(sec // 3600))
+            return any(re.search(rf"(?<!\d){re.escape(c)}(?!\d)", norm_reply) for c in candidates)
+        except Exception:
+            return sval in norm_reply
+
+    if tool_name == "check_exchange_or_gold_rate" and key == "rate":
+        if sval in norm_reply:
+            return True
+        # Burmese summaries localize "4,450 MMK per USD" -> "4450 ကျပ်" — check leading numeric rate
+        m = re.search(r"\d+(?:\.\d+)?", sval)
+        if m:
+            num = m.group(0)
+            return bool(re.search(rf"(?<!\d){re.escape(num)}(?!\d)", norm_reply))
+        return False
+
+    if tool_name == "check_traffic" and key == "delay_minutes":
+        try:
+            dm = int(float(val))
+            if dm == 0:
+                return ("0" in norm_reply) or ("clear" in norm_reply) or ("smooth" in norm_reply) or ("ချော" in norm_reply) or ("မကျပ်" in norm_reply)
+        except Exception:
+            pass
+
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return bool(re.search(rf"(?<!\d){re.escape(sval)}(?!\d)", norm_reply))
+
+    # String values (normalize punctuation differences lightly for Burmese/English quotes)
+    if sval in norm_reply:
+        return True
+    # Natural spoken Burmese converts written infinitive suffix "ရန်" -> "ဖို့" (e.g. create_reminder titles)
+    if tool_name == "create_reminder" and key == "title" and sval.endswith("ရန်") and len(sval) > 3:
+        spoken = sval[:-3] + "ဖို့"
+        if spoken in norm_reply:
+            return True
+    stripped_val = re.sub(r"['\"‘’“”]", "", sval).strip()
+    stripped_rep = re.sub(r"['\"‘’“”]", "", norm_reply)
+    return bool(stripped_val) and (stripped_val in stripped_rep)
+
+
 def check_summary_grounding(tool_name: str, tool_content: Dict[str, Any], reply_text: str) -> bool:
-    """Checks whether key factual values from a 2A tool JSON response appear in the assistant reply."""
+    """Strict per-tool factual grounding scorer for 2A tool-response summaries.
+
+    Requires ALL required numeric and string fields defined for `tool_name` in `GROUNDING_SPEC`
+    to appear faithfully in `reply_text` (normalized for Myanmar digits and commas).
+    """
     if not reply_text.strip():
         return False
-    norm = reply_text.translate(MY_TO_EN).replace(",", "").lower()
+    norm = _norm_ground_text(reply_text)
+    if not isinstance(tool_content, dict):
+        return len(reply_text.strip()) >= 8
 
-    # Check high-signal numeric/identifier fields when present in tool output
-    checks = []
-    for k in ("phone_number", "balance_mmk", "result", "converted_amount", "converted_value",
-              "price_mmk", "temperature_c", "battery_percent", "free_gb", "rate_mmk"):
-        if k in tool_content and tool_content[k] is not None:
-            val = str(tool_content[k]).translate(MY_TO_EN).replace(",", "").lower()
-            if val.endswith(".0"):
-                val = val[:-2]
-            if val:
-                checks.append(val)
+    spec = GROUNDING_SPEC.get(tool_name)
+    if spec is not None:
+        req_fields = list(spec["required"])
+        # Dynamic required fields conditioned on payload
+        if tool_name == "control_smart_device" and tool_content.get("value"):
+            req_fields.append("value")
+        if tool_name == "get_calendar_events" and tool_content.get("event_count") == 0:
+            req_fields = ["event_count"]
+
+        checked_any = False
+        for k in req_fields:
+            if k in tool_content and tool_content[k] is not None and tool_content[k] != "":
+                checked_any = True
+                if not _field_is_grounded(tool_name, k, tool_content[k], norm):
+                    return False
+        return checked_any or (len(reply_text.strip()) >= 8)
+
+    # Fallback for custom/unlisted tools: check all non-status scalar fields
+    skip_keys = {"status", "ok", "success", "error", "message"}
+    checks = [
+        (k, v) for k, v in tool_content.items()
+        if k not in skip_keys and isinstance(v, (int, float, str)) and not isinstance(v, bool) and str(v).strip()
+    ]
     if not checks:
         return len(reply_text.strip()) >= 8
-    return any(v in norm for v in checks)
+    return all(_field_is_grounded(tool_name, k, v, norm) for k, v in checks)
 
 
 def classify_row(msgs: List[Dict[str, Any]]) -> str:
@@ -668,25 +775,17 @@ def _eval_worker_single_gpu(
     return restored, total_gen_tokens
 
 
-def run_model_predictions(
+E2E_TURN1_FAILED_SENTINEL = "<E2E_TURN1_FAILED>"
+
+
+def _build_prompt_strings(
     probes: List[Dict[str, Any]],
     tools_by_name: Dict[str, Dict[str, Any]],
     all_tool_names: List[str],
-    model_path: str,
-    hf_token: Optional[str],
     num_distractors: int,
-    batch_size: int,
-    max_new_tokens: int,
-    precision: str,
     seed: int,
-    num_gpus: int = 0,
-) -> Tuple[List[str], float, int]:
-    import torch
-    import torch.multiprocessing as mp
-    from transformers import AutoTokenizer
-
-    # Build prompts once on main process using the checkpoint's exact chat_template
-    tokenizer = AutoTokenizer.from_pretrained(model_path, token=hf_token)
+    tokenizer: Any,
+) -> List[str]:
     prompts = []
     for p in probes:
         sel_tools = select_eval_tools(
@@ -700,7 +799,23 @@ def run_model_predictions(
                 add_generation_prompt=True,
             )
         )
-    del tokenizer
+    return prompts
+
+
+def _run_prompts_backend(
+    prompts: List[str],
+    model_path: str,
+    hf_token: Optional[str],
+    batch_size: int,
+    max_new_tokens: int,
+    precision: str,
+    num_gpus: int = 0,
+) -> Tuple[List[str], float, int]:
+    import torch
+    import torch.multiprocessing as mp
+
+    if not prompts:
+        return [], 0.0, 0
 
     avail_gpus = torch.cuda.device_count() if torch.cuda.is_available() else 0
     world_size = avail_gpus if num_gpus <= 0 else min(num_gpus, avail_gpus)
@@ -747,6 +862,162 @@ def run_model_predictions(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def run_model_predictions(
+    probes: List[Dict[str, Any]],
+    tools_by_name: Dict[str, Dict[str, Any]],
+    all_tool_names: List[str],
+    model_path: str,
+    hf_token: Optional[str],
+    num_distractors: int,
+    batch_size: int,
+    max_new_tokens: int,
+    precision: str,
+    seed: int,
+    num_gpus: int = 0,
+) -> Tuple[List[str], float, int]:
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(model_path, token=hf_token)
+    prompts = _build_prompt_strings(probes, tools_by_name, all_tool_names, num_distractors, seed, tokenizer)
+    del tokenizer
+    return _run_prompts_backend(prompts, model_path, hf_token, batch_size, max_new_tokens, precision, num_gpus)
+
+
+def build_e2e_turn2_prompt_msgs(
+    t1_probe: Dict[str, Any],
+    t1_raw_pred: str,
+    t2_probe: Dict[str, Any],
+    strict_strings: bool = False,
+    mt_2c_mid_reply: Optional[str] = None,
+) -> Optional[List[Dict[str, Any]]]:
+    """Chains the model's ACTUAL Turn-1 output into Turn-2 history (no gold Turn-1 rescue).
+
+    Returns None if Turn-1 failed so Turn-2 automatically fails End-to-End evaluation.
+    """
+    cat = t1_probe["cat"]
+    ms = t1_probe["full_msgs"]
+    pred_calls, malformed, clean_text = parse_functiongemma_calls(t1_raw_pred)
+    gold_t1_calls = extract_gold_calls(t1_probe["gold_msg"])
+
+    if cat == "mt_2a":
+        _, full_ok = calls_exact_match(pred_calls, gold_t1_calls, strict_strings=strict_strings)
+        if not full_ok or malformed:
+            return None
+        t1_asst = {
+            "role": "assistant",
+            "tool_calls": [{"type": "function", "function": c} for c in pred_calls],
+        }
+        return [ms[0], ms[1], t1_asst, ms[3]]
+
+    if cat in ("mt_2b_clarify", "mt_2d_confirm", "mt_2d_cancel"):
+        if len(pred_calls) > 0 or malformed or not clean_text:
+            return None
+        t1_asst = {"role": "assistant", "content": clean_text}
+        return [ms[0], ms[1], t1_asst, ms[3]]
+
+    if cat == "mt_2c":
+        _, full_ok = calls_exact_match(pred_calls, gold_t1_calls, strict_strings=strict_strings)
+        if not full_ok or malformed:
+            return None
+        t1_asst = {
+            "role": "assistant",
+            "tool_calls": [{"type": "function", "function": c} for c in pred_calls],
+        }
+        if mt_2c_mid_reply is None:
+            # Stage 1.5 prompt (to generate intermediate assistant reply after tool response)
+            return [ms[0], ms[1], t1_asst, ms[3]]
+        mid_calls, mid_mal, mid_clean = parse_functiongemma_calls(mt_2c_mid_reply)
+        if len(mid_calls) > 0 or mid_mal or not mid_clean:
+            return None
+        return [ms[0], ms[1], t1_asst, ms[3], {"role": "assistant", "content": mid_clean}, ms[5]]
+
+    return t2_probe["prompt_msgs"]
+
+
+def run_e2e_multiturn_predictions(
+    probes: List[Dict[str, Any]],
+    tools_by_name: Dict[str, Dict[str, Any]],
+    all_tool_names: List[str],
+    model_path: str,
+    hf_token: Optional[str],
+    num_distractors: int,
+    batch_size: int,
+    max_new_tokens: int,
+    precision: str,
+    seed: int,
+    strict_strings: bool = False,
+    num_gpus: int = 0,
+) -> Tuple[List[str], float, int]:
+    """True End-to-End multi-turn rollout: Turn-2 consumes the model's ACTUAL Turn-1 output."""
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(model_path, token=hf_token)
+    preds = [""] * len(probes)
+    total_elapsed = 0.0
+    total_tokens = 0
+
+    # Pass 1: All single-turn + multi-turn Turn-1 probes
+    p1_indices = [i for i, p in enumerate(probes) if not p["probe_type"].endswith("_t2")]
+    p1_probes = [probes[i] for i in p1_indices]
+    print(f"[E2E Pass 1/3] Running {len(p1_probes):,} Turn-1 & single-turn probes...", flush=True)
+    p1_prompts = _build_prompt_strings(p1_probes, tools_by_name, all_tool_names, num_distractors, seed, tokenizer)
+    p1_preds, dt1, tok1 = _run_prompts_backend(p1_prompts, model_path, hf_token, batch_size, max_new_tokens, precision, num_gpus)
+    total_elapsed += dt1
+    total_tokens += tok1
+    t1_by_row: Dict[int, Tuple[Dict[str, Any], str]] = {}
+    for idx, pr in zip(p1_indices, p1_preds):
+        preds[idx] = pr
+        if probes[idx]["probe_type"].endswith("_t1"):
+            t1_by_row[probes[idx]["row_idx"]] = (probes[idx], pr)
+
+    # Pass 1.5: Intermediate assistant reply for mt_2c rows whose Turn-1 succeeded
+    t2_indices = [i for i, p in enumerate(probes) if p["probe_type"].endswith("_t2")]
+    mid_rows: List[Tuple[int, Dict[str, Any]]] = []
+    for idx in t2_indices:
+        p2 = probes[idx]
+        if p2["cat"] == "mt_2c" and p2["row_idx"] in t1_by_row:
+            p1, pr1 = t1_by_row[p2["row_idx"]]
+            mid_msgs = build_e2e_turn2_prompt_msgs(p1, pr1, p2, strict_strings=strict_strings, mt_2c_mid_reply=None)
+            if mid_msgs is not None:
+                mid_rows.append((p2["row_idx"], {**p2, "prompt_msgs": mid_msgs}))
+
+    mid_reply_by_row: Dict[int, str] = {}
+    if mid_rows:
+        print(f"[E2E Pass 2/3] Running {len(mid_rows):,} intermediate mt_2c summary turns...", flush=True)
+        mid_prompts = _build_prompt_strings([x[1] for x in mid_rows], tools_by_name, all_tool_names, num_distractors, seed, tokenizer)
+        mid_preds, dt_m, tok_m = _run_prompts_backend(mid_prompts, model_path, hf_token, batch_size, max_new_tokens, precision, num_gpus)
+        total_elapsed += dt_m
+        total_tokens += tok_m
+        for (ridx, _), mpred in zip(mid_rows, mid_preds):
+            mid_reply_by_row[ridx] = mpred
+
+    # Pass 2: True chained Turn-2 probes using actual Turn-1 outputs
+    p2_run_indices: List[int] = []
+    p2_run_probes: List[Dict[str, Any]] = []
+    for idx in t2_indices:
+        p2 = probes[idx]
+        p1, pr1 = t1_by_row[p2["row_idx"]]
+        mid_rep = mid_reply_by_row.get(p2["row_idx"]) if p2["cat"] == "mt_2c" else None
+        chained_msgs = build_e2e_turn2_prompt_msgs(p1, pr1, p2, strict_strings=strict_strings, mt_2c_mid_reply=mid_rep)
+        if chained_msgs is None:
+            preds[idx] = E2E_TURN1_FAILED_SENTINEL
+        else:
+            p2_run_indices.append(idx)
+            p2_run_probes.append({**p2, "prompt_msgs": chained_msgs})
+
+    if p2_run_probes:
+        print(f"[E2E Pass 3/3] Running {len(p2_run_probes):,} chained Turn-2 probes ({len(t2_indices) - len(p2_run_probes)} skipped due to Turn-1 fail)...", flush=True)
+        p2_prompts = _build_prompt_strings(p2_run_probes, tools_by_name, all_tool_names, num_distractors, seed, tokenizer)
+        p2_preds, dt2, tok2 = _run_prompts_backend(p2_prompts, model_path, hf_token, batch_size, max_new_tokens, precision, num_gpus)
+        total_elapsed += dt2
+        total_tokens += tok2
+        for idx, pr in zip(p2_run_indices, p2_preds):
+            preds[idx] = pr
+
+    del tokenizer
+    return preds, total_elapsed, total_tokens
+
+
 def score_and_report(
     probes: List[Dict[str, Any]],
     preds: List[str],
@@ -764,12 +1035,14 @@ def score_and_report(
 
     par_tp = par_fp = par_fn = 0
     arg_mk = arg_pk = arg_gk = arg_mv = 0
+    mt_row_pass: Dict[Tuple[str, int], List[bool]] = defaultdict(list)
 
     for p, raw_pred in zip(probes, preds):
         pt = p["probe_type"]
         lg = p["lang"]
         gold_calls = extract_gold_calls(p["gold_msg"])
-        pred_calls, malformed, clean_text = parse_functiongemma_calls(raw_pred)
+        is_e2e_skip = (raw_pred == E2E_TURN1_FAILED_SENTINEL)
+        pred_calls, malformed, clean_text = ([], False, "") if is_e2e_skip else parse_functiongemma_calls(raw_pred)
 
         stats[pt]["total"] += 1
         lang_stats[lg]["total"] += 1
@@ -781,18 +1054,21 @@ def score_and_report(
         passed = False
 
         if expects_call:
-            name_ok, full_ok = calls_exact_match(pred_calls, gold_calls, strict_strings=strict_strings)
-            if name_ok and not malformed:
-                stats[pt]["name_ok"] += 1
-                lang_stats[lg]["name_ok"] += 1
-            if full_ok and not malformed:
-                stats[pt]["full_ok"] += 1
-                lang_stats[lg]["full_ok"] += 1
-                passed = True
+            if not is_e2e_skip:
+                name_ok, full_ok = calls_exact_match(pred_calls, gold_calls, strict_strings=strict_strings)
+                if name_ok and not malformed:
+                    stats[pt]["name_ok"] += 1
+                    lang_stats[lg]["name_ok"] += 1
+                if full_ok and not malformed:
+                    stats[pt]["full_ok"] += 1
+                    lang_stats[lg]["full_ok"] += 1
+                    passed = True
 
-            # Argument key/val metrics
-            mk, pk, gk, mv = arg_metrics_on_matched(pred_calls, gold_calls, strict_strings=strict_strings)
-            arg_mk += mk; arg_pk += pk; arg_gk += gk; arg_mv += mv
+                # Argument key/val metrics
+                mk, pk, gk, mv = arg_metrics_on_matched(pred_calls, gold_calls, strict_strings=strict_strings)
+                arg_mk += mk; arg_pk += pk; arg_gk += gk; arg_mv += mv
+            else:
+                arg_gk += sum(len(gc["arguments"]) for gc in gold_calls)
 
             # Parallel tool-level P/R/F1
             if pt == "st_parallel_call":
@@ -807,17 +1083,17 @@ def score_and_report(
             for gc in gold_calls:
                 tn = gc["name"]
                 tool_stats[tn]["total"] += 1
-                if any(single_call_equal(pc, gc, strict_strings) for pc in pred_calls) and not malformed:
+                if (not is_e2e_skip) and any(single_call_equal(pc, gc, strict_strings) for pc in pred_calls) and not malformed:
                     tool_stats[tn]["full_ok"] += 1
-                if any(pc["name"] == tn for pc in pred_calls) and not malformed:
+                if (not is_e2e_skip) and any(pc["name"] == tn for pc in pred_calls) and not malformed:
                     tool_stats[tn]["name_ok"] += 1
                 else:
-                    pred_label = pred_calls[0]["name"] if pred_calls else ("MALFORMED" if malformed else "NO_CALL")
+                    pred_label = "E2E_T1_FAIL" if is_e2e_skip else (pred_calls[0]["name"] if pred_calls else ("MALFORMED" if malformed else "NO_CALL"))
                     confusions[(tn, pred_label)] += 1
         else:
             # Expects NO tool call (st_no_call, mt_2a_t2, mt_2b_t1, mt_2d_confirm_t1, mt_2d_cancel_t1, mt_2d_cancel_t2)
-            no_call_ok = (len(pred_calls) == 0 and not malformed and len(clean_text) > 0)
-            if len(pred_calls) > 0 or malformed:
+            no_call_ok = (not is_e2e_skip) and (len(pred_calls) == 0 and not malformed and len(clean_text) > 0)
+            if (not is_e2e_skip) and (len(pred_calls) > 0 or malformed):
                 stats[pt]["false_pos"] += 1
                 lang_stats[lg]["false_pos"] += 1
             if no_call_ok:
@@ -830,6 +1106,9 @@ def score_and_report(
                         stats[pt]["grounded_ok"] += 1
                     else:
                         passed = False
+
+        if p["cat"].startswith("mt_"):
+            mt_row_pass[(p["cat"], p["row_idx"])].append(passed)
 
         if passed:
             lang_stats[lg]["pass"] += 1
@@ -875,6 +1154,13 @@ def score_and_report(
         key=lambda x: (x[1], -x[3]),
     )[:10]
 
+    mt_conv_summary = {}
+    mt_cats = sorted({k[0] for k in mt_row_pass})
+    for mc in mt_cats:
+        rows_mc = [flags for (c, _), flags in mt_row_pass.items() if c == mc]
+        full_ok_rows = sum(1 for flags in rows_mc if all(flags))
+        mt_conv_summary[mc] = {"n": len(rows_mc), "full_conversation_pass_rate": pct(full_ok_rows, len(rows_mc))}
+
     tot_passed = sum(c["pass"] for c in lang_stats.values())
     report = {
         "meta": {
@@ -895,6 +1181,7 @@ def score_and_report(
             "overall_nocall_false_pos_rate": pct(tot_nc_fp, tot_nc_n),
             "parallel_tool_f1": par_f1,
         },
+        "multiturn_conversation_pass": mt_conv_summary,
         "by_probe_type": {
             pt: {
                 "n": c["total"],
@@ -957,6 +1244,12 @@ def score_and_report(
         else:
             extra = f" | Grounded={d['grounded_summary_rate']:6.2f}%" if "grounded_summary_rate" in d else ""
             print(f"    {pt:<20s} (n={d['n']:5d}) | CleanNoCall={d['no_call_ok_rate']:6.2f}% | FalsePos={d['false_pos_rate']:5.2f}%{extra}")
+
+    if report["multiturn_conversation_pass"]:
+        mode_lbl = "END-TO-END" if meta.get("e2e_multiturn") else "JOINT TURN-1+TURN-2"
+        print(f"\n  --- MULTI-TURN CONVERSATION PASS ({mode_lbl}) ---")
+        for mc, d in report["multiturn_conversation_pass"].items():
+            print(f"    {mc:<20s} (n={d['n']:5d}) | BothTurnsPass={d['full_conversation_pass_rate']:6.2f}%")
 
     print("\n  --- BREAKDOWN BY LANGUAGE ---")
     for lg, d in report["by_language"].items():
@@ -1034,6 +1327,7 @@ def main() -> None:
     parser.add_argument("--max_new_tokens", type=int, default=256)
     parser.add_argument("--precision", type=str, choices=["auto", "bf16", "fp16", "fp32"], default="auto", help="auto uses bf16 on Ampere+ and fp32 on T4 (avoids Gemma 3 fp16 overflow).")
     parser.add_argument("--strict_strings", action="store_true", help="Require exact whitespace inside string arguments.")
+    parser.add_argument("--e2e_multiturn", action="store_true", help="True End-to-End multi-turn rollout (Turn-2 uses model's actual Turn-1 output, not gold history).")
     parser.add_argument("--output_dir", type=str, default="", help="Optional directory to save eval_report.json & eval_errors.jsonl.")
     parser.add_argument("--compare", type=str, default="", help="Optional path to baseline eval_report.json to print Base vs Fine-Tuned delta table.")
     parser.add_argument("--hf_token", type=str, default=os.getenv("HF_TOKEN", None))
@@ -1066,14 +1360,27 @@ def main() -> None:
         return
 
     assert args.model_path, "Please provide --model_path (e.g. ./functiongemma-270m-burmese or google/functiongemma-270m-it)"
-    preds, elapsed, gen_toks = run_model_predictions(
-        probes, tools_by_name, all_tool_names, args.model_path, args.hf_token,
-        args.num_distractors, args.batch_size, args.max_new_tokens, args.precision, args.seed,
-        num_gpus=args.num_gpus,
-    )
+    if args.e2e_multiturn:
+        preds, elapsed, gen_toks = run_e2e_multiturn_predictions(
+            probes, tools_by_name, all_tool_names, args.model_path, args.hf_token,
+            args.num_distractors, args.batch_size, args.max_new_tokens, args.precision, args.seed,
+            strict_strings=args.strict_strings, num_gpus=args.num_gpus,
+        )
+    else:
+        preds, elapsed, gen_toks = run_model_predictions(
+            probes, tools_by_name, all_tool_names, args.model_path, args.hf_token,
+            args.num_distractors, args.batch_size, args.max_new_tokens, args.precision, args.seed,
+            num_gpus=args.num_gpus,
+        )
     rep = score_and_report(
         probes, preds, elapsed, gen_toks, args.strict_strings, args.output_dir,
-        meta={"mode": "model_eval", "model_path": args.model_path, "rows": len(rows), "num_distractors": args.num_distractors},
+        meta={
+            "mode": "e2e_multiturn" if args.e2e_multiturn else "model_eval",
+            "e2e_multiturn": bool(args.e2e_multiturn),
+            "model_path": args.model_path,
+            "rows": len(rows),
+            "num_distractors": args.num_distractors,
+        },
     )
     if args.compare:
         print_comparison(args.compare, rep)

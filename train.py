@@ -6,13 +6,14 @@ Optimized for BOTH single-GPU (T4/L4/3090/4090/A100/H100) and Kaggle 2x T4 DDP (
 - Exact multi-turn & single-turn assistant-only loss masking:
   - Masks `developer`, `user`, and `<start_function_response>...<end_function_response>` payloads with `-100`.
   - Pre-training Step-0 sanity verification across all 5 turn patterns before wasting a single GPU step.
-- 3x+ Speed & Memory Optimizations (100% bit-exact loss, zero accuracy tradeoff):
+- 3x+ Speed & Memory Optimizations (numerically exact loss <=1e-7, zero accuracy tradeoff):
   1. Tail-only `lm_head` projection via native `logits_to_keep`: skips projecting masked prompt/tool-declaration
      tokens onto Gemma's 262K vocab (10x-15x less lm_head FLOPs & logits VRAM; 100% DDP-native).
-  2. PyTorch SDPA memory-efficient attention (`--attn_implementation auto` -> `sdpa` on CUDA, fallback `eager`).
-  3. Zero-overhead Length-Grouped batching (`--group_by_length`, on by default): cuts padding waste ~45%.
-  4. Exact global-batch token averaging for `gradient_accumulation_steps` (fixes 16x GA bug on transformers 4.46+/5.x).
-  5. Kaggle 2x T4 DDP hardening: `use_reentrant=False` grad ckpt, `ddp_find_unused_parameters=False`,
+  2. Compact active-token FP32 chunked cross-entropy (filters `-100` tokens before FP32 cast).
+  3. PyTorch SDPA memory-efficient attention (`--attn_implementation auto` -> `sdpa` on CUDA, fallback `eager`).
+  4. Zero-overhead Length-Grouped batching (`--group_by_length`, on by default): cuts padding waste ~45%.
+  5. Exact global-batch token averaging for `gradient_accumulation_steps` (matches official HF DDP/GA scaling).
+  6. Kaggle 2x T4 DDP hardening: `use_reentrant=False` grad ckpt, `ddp_find_unused_parameters=False`,
      `adamw_torch_fused`, multi-worker Linux DataLoader, rank-0-only logging/saving, and checkpoint resume.
 """
 
@@ -177,20 +178,27 @@ class FunctionGemmaDataset(torch.utils.data.Dataset):
             if tcs:
                 for tc in tcs:
                     name = tc.get("function", {}).get("name")
-                    if name and name in self.tools_by_name and name not in called_set:
+                    if not name:
+                        continue
+                    if name not in self.tools_by_name:
+                        raise ValueError(f"Unknown tool '{name}' in row {idx} not found in global_tools!")
+                    if name not in called_set:
                         called_set.add(name)
                         called_ordered.append(name)
 
         rng = random.Random(self.seed + idx) if self.is_eval else random
         pool = [n for n in self.all_tool_names if n not in called_set]
-        if self.is_eval:
+        if not pool:
+            distractor_names: List[str] = []
+        elif self.is_eval:
             k = min(self.num_distractors, len(pool))
+            distractor_names = rng.sample(pool, k)
         else:
-            lo = max(2, self.num_distractors - 2)
+            lo = min(len(pool), max(2, self.num_distractors - 2))
             hi = min(len(pool), self.num_distractors + 2)
-            k = rng.randint(lo, max(lo, hi))
+            k = rng.randint(lo, hi)
+            distractor_names = rng.sample(pool, k)
 
-        distractor_names = rng.sample(pool, k)
         selected_names = called_ordered + distractor_names
         rng.shuffle(selected_names)
         return [self.tools_by_name[n] for n in selected_names]
@@ -222,9 +230,33 @@ class FunctionGemmaDataset(torch.utils.data.Dataset):
         return {"input_ids": input_ids, "labels": labels}
 
 
-def verify_loss_masking_sanity(dataset: FunctionGemmaDataset) -> None:
+def validate_dataset_tools(
+    messages_list: List[List[Dict[str, Any]]],
+    global_tools: List[Dict[str, Any]],
+    split_name: str = "train",
+) -> None:
+    """Fail fast if any tool_call in a split references an undefined tool name."""
+    valid_names = {t["function"]["name"] for t in global_tools}
+    unknown = set()
+    for msgs in messages_list:
+        for m in msgs:
+            for tc in (m.get("tool_calls") or []):
+                name = tc.get("function", {}).get("name")
+                if name and name not in valid_names:
+                    unknown.add(name)
+    if unknown:
+        raise ValueError(
+            f"[{split_name}] Found {len(unknown)} unknown tool name(s) not in global_tools: {sorted(unknown)[:10]}"
+        )
+
+
+def verify_loss_masking_sanity(
+    dataset: FunctionGemmaDataset,
+    split_name: str = "train",
+    required_patterns: Optional[List[str]] = None,
+) -> None:
     """Fails fast before Step 1 if tokenizer boundaries or loss masking misalign."""
-    picks = {}
+    picks: Dict[str, int] = {}
     for idx, msgs in enumerate(dataset.messages_list):
         roles = tuple(m["role"] for m in msgs)
         if roles == ("developer", "user", "assistant"):
@@ -242,24 +274,87 @@ def verify_loss_masking_sanity(dataset: FunctionGemmaDataset) -> None:
         if len(picks) == 5:
             break
 
+    assert len(picks) > 0, f"Sanity FAIL ({split_name}): no recognizable conversation patterns found!"
+    if required_patterns:
+        missing = [p for p in required_patterns if p not in picks]
+        if missing:
+            raise ValueError(f"Sanity FAIL ({split_name}): missing expected turn pattern(s): {missing}")
+
     summary = []
+    ms_ids = dataset.model_start_ids
+    rs = dataset.resp_start_ids
+    re_ = dataset.resp_end_ids
     for key, idx in picks.items():
         item = dataset[idx]
         inp, lbl = item["input_ids"], item["labels"]
         sup = sum(1 for x in lbl if x != -100)
-        assert lbl[0] == -100, f"Sanity FAIL ({key}): token 0 (<bos>/developer) must be masked -100!"
-        assert sup > 0, f"Sanity FAIL ({key}): 0 supervised tokens (tokenizer boundary mismatch or truncation)!"
+        assert lbl[0] == -100, f"Sanity FAIL ({split_name}/{key}): token 0 (<bos>/developer) must be masked -100!"
+        assert sup > 0, f"Sanity FAIL ({split_name}/{key}): 0 supervised tokens (tokenizer mismatch or truncation)!"
+
+        # Verify no prompt tokens before the first assistant header leaked into labels
+        first_model = next(
+            (i for i in range(len(inp) - len(ms_ids) + 1) if inp[i : i + len(ms_ids)] == ms_ids),
+            None,
+        )
+        assert first_model is not None, f"Sanity FAIL ({split_name}/{key}): missing <start_of_turn>model header!"
+        assert all(x == -100 for x in lbl[: first_model + len(ms_ids)]), (
+            f"Sanity FAIL ({split_name}/{key}): prompt/developer tokens leaked into labels!"
+        )
+
+        # Verify EVERY complete tool-response payload block is masked -100 (not just the first block).
+        # Note: FunctionGemma also appends a single trailing <start_function_response> stop token after
+        # a final assistant tool_call (with no matching <end_function_response>), so len(r_pos) can exceed
+        # len(e_pos) by at most 1 (e.g. mt_2c).
+        r_pos = [i for i in range(len(inp) - len(rs) + 1) if inp[i : i + len(rs)] == rs]
+        e_pos = [i for i in range(len(inp) - len(re_) + 1) if inp[i : i + len(re_)] == re_]
+        assert len(r_pos) >= len(e_pos) and (len(r_pos) - len(e_pos)) <= 1, (
+            f"Sanity FAIL ({split_name}/{key}): unexpected tool response tag counts ({len(r_pos)} starts vs {len(e_pos)} ends)!"
+        )
         if key in ("mt_2a", "mt_2c"):
-            rs = dataset.resp_start_ids
-            re_ = dataset.resp_end_ids
-            r_pos = [i for i in range(len(inp) - len(rs) + 1) if inp[i : i + len(rs)] == rs]
-            e_pos = [i for i in range(len(inp) - len(re_) + 1) if inp[i : i + len(re_)] == re_]
-            assert len(r_pos) >= 1 and len(e_pos) >= 1, f"Sanity FAIL ({key}): missing tool response tags!"
-            payload_labels = lbl[r_pos[0] + len(rs) : e_pos[0] + len(re_)]
-            assert all(x == -100 for x in payload_labels), f"Sanity FAIL ({key}): tool response payload leaked into loss!"
+            assert len(e_pos) >= 1, f"Sanity FAIL ({split_name}/{key}): missing completed tool response block!"
+        for rp, ep in zip(r_pos[: len(e_pos)], e_pos):
+            assert ep > rp, f"Sanity FAIL ({split_name}/{key}): invalid tool response span ({rp}..{ep})!"
+            payload_labels = lbl[rp + len(rs) : ep + len(re_)]
+            assert all(x == -100 for x in payload_labels), (
+                f"Sanity FAIL ({split_name}/{key}): tool response payload [{rp}:{ep}] leaked into loss!"
+            )
         summary.append(f"{key}={sup}/{len(inp)}tok")
     if is_main_process():
-        print("[Sanity PASS] Multi-turn loss masking verified before Step 1: " + ", ".join(summary))
+        print(f"[Sanity PASS:{split_name}] Multi-turn loss masking verified ({len(picks)} patterns): " + ", ".join(summary))
+
+
+def check_truncation_headroom(
+    dataset: FunctionGemmaDataset,
+    est_lengths: List[int],
+    split_name: str = "train",
+    top_k: int = 64,
+) -> Tuple[int, int, int]:
+    """Tokenizes top-K longest estimated rows to detect sequence truncation before Step 1."""
+    k = min(top_k, len(est_lengths))
+    top_indices = sorted(range(len(est_lengths)), key=lambda i: est_lengths[i], reverse=True)[:k]
+    max_tok = 0
+    trunc_cnt = 0
+    zero_sup_cnt = 0
+    for idx in top_indices:
+        item = dataset[idx]
+        n_tok = len(item["input_ids"])
+        if n_tok > max_tok:
+            max_tok = n_tok
+        if n_tok >= dataset.max_seq_length:
+            trunc_cnt += 1
+        if all(x == -100 for x in item["labels"]):
+            zero_sup_cnt += 1
+    if is_main_process():
+        print(
+            f"[Length Check:{split_name}] Top-{k} longest rows: max={max_tok:,}/{dataset.max_seq_length:,} tok | "
+            f"hit_limit={trunc_cnt} | zero_supervised={zero_sup_cnt}"
+        )
+        if trunc_cnt > 0 or zero_sup_cnt > 0:
+            print(
+                f"[WARN:{split_name}] {trunc_cnt} long row(s) hit max_seq_length={dataset.max_seq_length} "
+                f"({zero_sup_cnt} with 0 supervised tokens). Consider raising --max_seq_length."
+            )
+    return max_tok, trunc_cnt, zero_sup_cnt
 
 
 def make_causal_collate_fn(pad_token_id: int, pad_to_multiple_of: int = 8):
@@ -345,8 +440,8 @@ def chunked_cross_entropy(
 
 class CleanCausalTrainer(Trainer):
     """DDP-safe Causal LM Trainer combining:
-    - Native `logits_to_keep` tail-only lm_head projection (10x-15x faster lm_head + lower VRAM, bit-exact)
-    - Zero-copy FP32 chunked cross-entropy with exact GA token normalization
+    - Native `logits_to_keep` tail-only lm_head projection (10x-15x faster lm_head + lower VRAM, numerically exact)
+    - Compact active-token FP32 chunked cross-entropy with exact GA/DDP token normalization
     - Fast precomputed LengthGroupedSampler (cuts padding waste ~45% without slow startup pre-tokenization)
     """
 
@@ -584,7 +679,7 @@ def main() -> None:
         print(
             "[WARN] Multiple GPUs detected without `torchrun`! Running under slow DataParallel.\n"
             "       For 2x faster Kaggle 2x T4 DDP, launch with:\n"
-            "       torchrun --nproc_per_node=2 train.py --batch_size 8 --grad_accum 2 ..."
+            "       torchrun --nproc_per_node=2 train.py --batch_size 4 --grad_accum 4 ..."
         )
 
     # 1. Load zero-null Parquet splits
@@ -592,7 +687,13 @@ def main() -> None:
     eval_file = resolve_split_file(args.eval_path, "eval.parquet", args.dataset_repo, args.hf_token)
 
     global_tools, train_msgs = load_dataset_split(train_file, single_turn_only=args.single_turn_only)
-    _, eval_msgs = load_dataset_split(eval_file, single_turn_only=args.single_turn_only)
+    eval_tools, eval_msgs = load_dataset_split(eval_file, single_turn_only=args.single_turn_only)
+    if eval_tools != global_tools:
+        raise ValueError(
+            f"Train/Eval tool definitions mismatch! (train={len(global_tools)} tools vs eval={len(eval_tools)} tools)"
+        )
+    validate_dataset_tools(train_msgs, global_tools, split_name="train")
+    validate_dataset_tools(eval_msgs, global_tools, split_name="eval")
 
     if args.max_eval_samples > 0 and args.max_eval_samples < len(eval_msgs):
         rng_ev = random.Random(args.seed)
@@ -631,8 +732,13 @@ def main() -> None:
         is_eval=True,
         seed=args.seed + 100000,
     )
-    verify_loss_masking_sanity(train_dataset)
-    train_lengths = None if args.no_group_by_length else estimate_row_lengths(train_msgs)
+    verify_loss_masking_sanity(train_dataset, split_name="train")
+    verify_loss_masking_sanity(eval_dataset, split_name="eval")
+    train_est_lengths = estimate_row_lengths(train_msgs)
+    eval_est_lengths = estimate_row_lengths(eval_msgs)
+    check_truncation_headroom(train_dataset, train_est_lengths, split_name="train")
+    check_truncation_headroom(eval_dataset, eval_est_lengths, split_name="eval")
+    train_lengths = None if args.no_group_by_length else train_est_lengths
 
     # 3. Precision, Attention & Model Loading
     # Check true GPU compute capability (>= 8.0 = Ampere/Ada/Hopper).
@@ -645,6 +751,12 @@ def main() -> None:
     use_fp16 = False
     use_tf32 = False
     if args.precision == "bf16":
+        if torch.cuda.is_available() and (not is_ampere_plus or not torch.cuda.is_bf16_supported()):
+            cap = torch.cuda.get_device_capability(0)
+            raise ValueError(
+                f"--precision bf16 requires an Ampere+ GPU (SM >= 8.0), got {torch.cuda.get_device_name(0)} "
+                f"(SM {cap[0]}.{cap[1]}). Use --precision fp16 or --precision auto instead."
+            )
         use_bf16 = True
         use_tf32 = is_ampere_plus
     elif args.precision == "fp16":
@@ -681,8 +793,10 @@ def main() -> None:
             attn_implementation=attn_impl,
             **dtype_kw,
         )
-    except Exception as e:
-        if attn_impl != "eager":
+    except (ValueError, NotImplementedError, ImportError, RuntimeError) as e:
+        err_msg = str(e).lower()
+        is_attn_err = any(k in err_msg for k in ("attn", "sdpa", "flash", "attention"))
+        if attn_impl != "eager" and is_attn_err:
             if is_main_process():
                 print(f"[Model] attn_implementation='{attn_impl}' unavailable ({e}); falling back to 'eager'.")
             attn_impl = "eager"
