@@ -2,6 +2,28 @@
 
 All notable changes to the **Hey-Function-Burmese** training and evaluation pipeline are documented in this file.
 
+## [v2.0 / train.py v1.2] - 2026-12-16
+
+Major robustness expansion guided by the 5-Layer X-Ray Torture Test (`torture_test_xray.py`):
+
+### Dataset v2.0 (`100,705` rows = `90,305` train / `10,400` eval, 96 tools)
+- Added `+3,450` verified wild-Burmese rows (`3,050` train + `400` zero-overlap validation; 0 duplicates, 0 policy conflicts, 0 Zawgyi, 0 Draft-7/template errors):
+  - **Burmese Phonetic App/Platform/Telecom Names (`1,200` rows):** `တယ်လီဂရမ်`, `ဗိုင်ဘာ`, `မက်ဆင်ဂျာ`, `ဝှက်စ်အက်ပ်`, `ကေဘီဇက်ပေး`, `ဝေ့ဖ်ပေး`, `ယူကျု`, `ဖေ့စ်ဘွတ်`, `အမ်ပီတီ`, `အက်တမ်`, `အော်ရီဒူး`, `မိုင်တဲ`.
+  - **Wild Burmese Slang & STT Tone-Drop Typos (`1,200` rows):** Rough colloquial imperatives (`...လိုက်စမ်း`, `...လိုက်တော့`) and realistic STT tone-mark drops (`ပိုပေး`, `ဖွင်ပေး`, `နှိုစက်`, `ဖျတ်ပေး`), including casual parallel calls.
+  - **Unquoted Multi-Clause Speech (`650` rows):** Zero-quote chat messages, SMS, reminders, calendar events, notes, to-dos, and translations.
+  - **Casual Imperative 2D Safety Guards (`310` rows) & Slang Hard Negatives (`90` rows):** Safety confirm/cancel dialogs triggered by blunt slang imperatives (`ကားစက်နှိုးလိုက်တော့`, `ကားတံခါးဖွင်လိုက်စမ်း`) plus casual out-of-scope refusals.
+- Language distribution is now Burmese-first and balanced: `my = 34,563` (34.3%), `en = 33,118` (32.9%), `code_switch = 33,024` (32.8%).
+
+### `train.py` v1.2 (Opt-In Generalization & Robustness Flags)
+- **`--tool_alias_prob`:** Consistently aliases ALL candidate tool names (and optionally parameter keys) across declarations, `tool_calls`, and `role: "tool"` turns during training so the model reads unseen schemas dynamically instead of memorizing 96 tool prefixes.
+- **`--hard_neg_prob` & `--max_distractors`:** Injects confusable-pair rival tools (`CONFUSABLE_TOOL_GROUPS`) and trains across wider candidate pools (e.g. `4..15` distractors).
+- **`--perturb_prob`:** On-the-fly single-turn quote/polite/punctuation stripping for unquoted & blunt command robustness.
+- **`--save_epoch_snapshots_dir`:** Saves lightweight weights+tokenizer epoch snapshots (~1 GB, 0 extra VRAM) via `EpochSnapshotCallback` for post-training Epoch-1 vs Epoch-2 OOD comparison.
+- Expanded `tests/test_pipeline.py` to 11 automated unit & regression tests (all 11 PASS).
+- Added `torture_test_xray.py` (5-layer GPU/CPU X-Ray torture suite) and `run_kaggle_v2_2xT4.py` (end-to-end Kaggle 2x T4 v2 training + Epoch-1 vs Epoch-2 showdown runner).
+
+---
+
 ## [v1.1] - 2026-12-16
 
 Defensive hardening of `train.py` and stricter grounding + true End-to-End multi-turn evaluation in `evaluate.py`. No retraining of `Hey-Function-270M` v1 weights was required (zero truncation, zero tool mismatch, and identical DDP/GA loss behavior on the 97,255-row dataset).

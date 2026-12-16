@@ -1,5 +1,5 @@
 """End-to-end Hugging Face Parquet, zero-null, schema, multi-turn, type, overlap, Unicode,
-property coverage, policy-conflict, and FunctionGemma template verifier for train.parquet & eval.parquet (96 tools, 97,255 rows).
+property coverage, policy-conflict, and FunctionGemma template verifier for train.parquet & eval.parquet (96 tools, 100,705 rows — Dataset v2).
 """
 
 import argparse
@@ -95,8 +95,8 @@ def verify_hf_datasets_load():
             "validation": os.path.join(DATA_DIR, "eval.parquet"),
         },
     )
-    assert len(ds["train"]) == 87255, f"HF train len={len(ds['train'])}"
-    assert len(ds["validation"]) == 10000, f"HF val len={len(ds['validation'])}"
+    assert len(ds["train"]) == 90305, f"HF train len={len(ds['train'])}"
+    assert len(ds["validation"]) == 10400, f"HF val len={len(ds['validation'])}"
     assert ds["train"].column_names == EXPECTED_COLS
     assert ds["validation"].column_names == EXPECTED_COLS
     # Spot check zero None in loaded HF rows
@@ -105,7 +105,7 @@ def verify_hf_datasets_load():
     assert not contains_none(sample_tr) and not contains_none(sample_ev)
     assert not contains_none(json.loads(sample_tr["messages"]))
     assert not contains_none(json.loads(sample_tr["tools"]))
-    print("[PASS] Hugging Face datasets.load_dataset('parquet', ...) succeeded (train=87,255, validation=10,000, 0 nulls)")
+    print("[PASS] Hugging Face datasets.load_dataset('parquet', ...) succeeded (train=90,305, validation=10,400, 0 nulls)")
 
 def main():
     parser = argparse.ArgumentParser(description="Verify train.parquet and eval.parquet integrity.")
@@ -129,8 +129,8 @@ def main():
             tpl = env.from_string(f.read())
 
     splits = [
-        ("train.parquet", "train", 87255),
-        ("eval.parquet", "eval", 10000),
+        ("train.parquet", "train", 90305),
+        ("eval.parquet", "eval", 10400),
     ]
 
     total_rows = 0
@@ -384,12 +384,12 @@ def main():
     pol_conflicts = sum(1 for pols in u1_policies.values() if len(pols) > 1)
     assert len(overlap) == 0, f"Train/eval exact conversation overlap: {len(overlap)}"
     assert len(loose_overlap) == 0, f"Train/eval punct/space/emoticon overlap: {len(loose_overlap)}"
-    assert len(sigs_by_split["train"]) == 87255, f"Exact duplicate rows inside train: {87255 - len(sigs_by_split['train'])}"
-    assert len(sigs_by_split["eval"]) == 10000, f"Exact duplicate rows inside eval: {10000 - len(sigs_by_split['eval'])}"
-    assert len(loose_by_split["train"]) == 87255, f"Punct/space/emoticon duplicate rows inside train: {87255 - len(loose_by_split['train'])}"
-    assert len(loose_by_split["eval"]) == 10000, f"Punct/space/emoticon duplicate rows inside eval: {10000 - len(loose_by_split['eval'])}"
+    assert len(sigs_by_split["train"]) == 90305, f"Exact duplicate rows inside train: {90305 - len(sigs_by_split['train'])}"
+    assert len(sigs_by_split["eval"]) == 10400, f"Exact duplicate rows inside eval: {10400 - len(sigs_by_split['eval'])}"
+    assert len(loose_by_split["train"]) == 90305, f"Punct/space/emoticon duplicate rows inside train: {90305 - len(loose_by_split['train'])}"
+    assert len(loose_by_split["eval"]) == 10400, f"Punct/space/emoticon duplicate rows inside eval: {10400 - len(loose_by_split['eval'])}"
     assert pol_conflicts == 0, f"Turn-1 policy conflicts across dataset: {pol_conflicts}"
-    assert st_rows == 85482 and mt_rows == 11773
+    assert st_rows == 88622 and mt_rows == 12083
     assert parquet_null_cells == 0 and none_rows == 0
     assert zawgyi_hits == 0
     assert len(schema_errors) == 0, f"Schema errors: {schema_errors[:5]}"
@@ -406,7 +406,7 @@ def main():
     med_cnt = counts_sorted[len(counts_sorted) // 2][1]
 
     print(f"\n=== ALL PARQUET + HF + SCHEMA + TEMPLATE CHECKS PASSED in {time.time()-t0:.1f}s ===")
-    print(f"Total rows:         {total_rows:,} (train=87,255 [89.7%] | eval=10,000 [10.3%])")
+    print(f"Total rows:         {total_rows:,} (train=90,305 [89.7%] | eval=10,400 [10.3%])")
     print(f"Single-turn rows:   {st_rows:,} (single={st_single_call:,}, parallel={st_parallel_call:,}, no_call={st_no_call:,})")
     print(f"Multi-turn rows:    {mt_rows:,} (train={mt_by_split['train']:,}, eval={mt_by_split['eval']:,})")
     for pat, cnt in sorted(mt_by_pattern.items()):

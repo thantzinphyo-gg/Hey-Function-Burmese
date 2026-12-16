@@ -6,6 +6,9 @@ Run with:
 
 import os
 import sys
+import copy
+import json
+import random
 import torch
 import torch.nn.functional as F
 
@@ -289,6 +292,141 @@ def test_point2_full_msgs_kept_as_is():
     print("[PASS] test_point2_full_msgs_kept_as_is")
 
 
+def test_v12_tool_aliasing_consistency():
+    """v1.2: Tool-name & param-key aliasing must rename declarations, calls, and role='tool' consistently without mutating inputs."""
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "send_chat_message",
+                "description": "Sends chat msg",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "platform": {"type": "string", "enum": ["telegram", "viber"]},
+                        "recipient": {"type": "string"},
+                        "message": {"type": "string"},
+                    },
+                    "required": ["platform", "recipient", "message"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "create_reminder",
+                "description": "Creates reminder",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"title": {"type": "string"}},
+                    "required": ["title"],
+                },
+            },
+        },
+    ]
+    msgs_2a = [
+        {"role": "developer", "content": "sys\n"},
+        {"role": "user", "content": "Tell Ko Min hi on Telegram"},
+        {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "send_chat_message", "arguments": {"platform": "telegram", "recipient": "Ko Min", "message": "hi"}}}]},
+        {"role": "tool", "name": "send_chat_message", "content": {"status": "sent", "recipient": "Ko Min"}},
+        {"role": "assistant", "content": "Sent hi to Ko Min on Telegram."},
+    ]
+    orig_tools_snap = copy.deepcopy(tools)
+    orig_msgs_snap = copy.deepcopy(msgs_2a)
+
+    rng = random.Random(123)
+    aliased_tools, aliased_msgs = tr.apply_tool_aliasing(tools, msgs_2a, rng, alias_params_prob=1.0)
+
+    # Original objects must NEVER be mutated
+    assert tools == orig_tools_snap, "Original tools list mutated!"
+    assert msgs_2a == orig_msgs_snap, "Original messages list mutated!"
+
+    # Every candidate tool gets a unique new name
+    new_names = [t["function"]["name"] for t in aliased_tools]
+    assert len(set(new_names)) == len(new_names) == 2
+    assert "send_chat_message" not in new_names and "create_reminder" not in new_names
+
+    # Call name, role='tool' name, and aliased arg keys match declared schema 100%
+    decl_by_name = {t["function"]["name"]: t["function"]["parameters"] for t in aliased_tools}
+    call_fn = aliased_msgs[2]["tool_calls"][0]["function"]
+    assert call_fn["name"] in decl_by_name
+    assert aliased_msgs[3]["name"] == call_fn["name"], "role='tool' name did not follow aliased call name!"
+    decl_props = set(decl_by_name[call_fn["name"]]["properties"].keys())
+    decl_req = set(decl_by_name[call_fn["name"]]["required"])
+    call_keys = set(call_fn["arguments"].keys())
+    assert call_keys == decl_props == decl_req, f"Aliased param mismatch: {call_keys} vs {decl_props} vs {decl_req}"
+    assert set(call_fn["arguments"].values()) == {"telegram", "Ko Min", "hi"}
+    print("[PASS] test_v12_tool_aliasing_consistency")
+
+
+def test_v12_hard_negatives_and_wide_distractors():
+    """v1.2: Hard-negative rival injection & max_distractors clamp work cleanly without crashing."""
+    rival_names = [
+        "create_reminder", "create_calendar_event", "set_alarm", "set_timer",
+        "send_sms", "send_chat_message", "turn_on_flashlight", "control_smart_device",
+    ] + [f"extra_tool_{i}" for i in range(15)]
+    tools = [
+        {"type": "function", "function": {"name": n, "description": n, "parameters": {"type": "object", "properties": {}}}}
+        for n in rival_names
+    ]
+    msgs = [
+        {"role": "developer", "content": "sys\n"},
+        {"role": "user", "content": "Remind me to drink water"},
+        {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "create_reminder", "arguments": {}}}]},
+    ]
+    ds = tr.FunctionGemmaDataset(
+        [msgs], tools, _TinyDummyTokenizer(),
+        num_distractors=6, max_distractors=15, hard_neg_prob=1.0, is_eval=False, seed=42,
+    )
+    rivals_expected = {"create_calendar_event", "set_alarm", "set_timer"}
+    for _ in range(15):
+        sel = ds._select_candidate_tools(msgs, 0)
+        sel_names = {t["function"]["name"] for t in sel}
+        assert "create_reminder" in sel_names
+        assert sel_names & rivals_expected, f"Hard-negative rival missing: {sel_names}"
+        assert 5 <= len(sel) <= 16  # 1 called + [4..15] distractors
+    print("[PASS] test_v12_hard_negatives_and_wide_distractors")
+
+
+def test_v12_prompt_perturbation_and_eval_purity():
+    """v1.2: Perturbation strips quotes/polite safely and is_eval=True disables all train-only augmentations."""
+    rng = random.Random(7)
+    raw = "ကျေးဇူးပြုပြီး ကိုမင်း ဆီ 'အိမ်ရောက်ပြီ' လို့ ပို့ပေးပါ။"
+    out = tr.perturb_user_prompt(raw, rng)
+    assert len(out) >= 4
+    # Short prompts must never become empty
+    assert tr.perturb_user_prompt("ပေးပါ", rng) == "ပေးပါ"
+
+    tools = _make_dummy_tools(6)
+    ds_eval = tr.FunctionGemmaDataset(
+        [], tools, _TinyDummyTokenizer(),
+        num_distractors=4, max_distractors=15, hard_neg_prob=0.9, tool_alias_prob=0.9, perturb_prob=0.9,
+        is_eval=True, seed=42,
+    )
+    assert ds_eval.hard_neg_prob == 0.0 and ds_eval.tool_alias_prob == 0.0 and ds_eval.perturb_prob == 0.0
+    print("[PASS] test_v12_prompt_perturbation_and_eval_purity")
+
+
+def test_v12_loss_masking_with_all_augs_active():
+    """v1.2: Real FunctionGemma tokenizer + Jinja template renders cleanly and passes loss-masking sanity when all augs=1.0."""
+    model_dir = r"c:\Users\My Computer\Desktop\Data\Hey-Function-270M"
+    eval_pq = r"c:\Users\My Computer\Desktop\Data\eval.parquet"
+    if not (os.path.isdir(model_dir) and os.path.isfile(eval_pq)):
+        print("[SKIP] test_v12_loss_masking_with_all_augs_active (local model/eval not found)")
+        return
+    from transformers import AutoTokenizer
+    tok = AutoTokenizer.from_pretrained(model_dir)
+    tools, msgs = tr.load_dataset_split(eval_pq)
+    ds = tr.FunctionGemmaDataset(
+        msgs[:300], tools, tok,
+        max_seq_length=3072, num_distractors=6, max_distractors=15,
+        hard_neg_prob=1.0, tool_alias_prob=1.0, perturb_prob=1.0,
+        is_eval=False, seed=42,
+    )
+    tr.verify_loss_masking_sanity(ds, split_name="v12_all_augs_1.0", required_patterns=["st_call", "st_nocall", "mt_2a", "mt_2b_2d", "mt_2c"])
+    print("[PASS] test_v12_loss_masking_with_all_augs_active")
+
+
 def main():
     test_pool_size_clamp_tiny_toolsets()
     test_unknown_tool_raises()
@@ -297,7 +435,11 @@ def main():
     test_strict_per_tool_grounding()
     test_e2e_multiturn_chaining_and_failure_propagation()
     test_point2_full_msgs_kept_as_is()
-    print("\nALL 7 UNIT & REGRESSION TESTS PASSED 100%!")
+    test_v12_tool_aliasing_consistency()
+    test_v12_hard_negatives_and_wide_distractors()
+    test_v12_prompt_perturbation_and_eval_purity()
+    test_v12_loss_masking_with_all_augs_active()
+    print("\nALL 11 UNIT & REGRESSION TESTS PASSED 100%!")
 
 
 if __name__ == "__main__":

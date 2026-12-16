@@ -1,4 +1,4 @@
-"""Multi-turn-ready FunctionGemma fine-tuning pipeline for Hey-Function-Burmese (97,255 rows, 96 tools).
+"""Multi-turn-ready FunctionGemma fine-tuning pipeline for Hey-Function-Burmese (v1.2, DDP/Kaggle 2x T4 ready).
 
 Optimized for BOTH single-GPU (T4/L4/3090/4090/A100/H100) and Kaggle 2x T4 DDP (`torchrun --nproc_per_node=2`):
 - Loads zero-null Hugging Face Parquet (`train.parquet` / `eval.parquet`) via PyArrow + `json.loads`
@@ -6,6 +6,13 @@ Optimized for BOTH single-GPU (T4/L4/3090/4090/A100/H100) and Kaggle 2x T4 DDP (
 - Exact multi-turn & single-turn assistant-only loss masking:
   - Masks `developer`, `user`, and `<start_function_response>...<end_function_response>` payloads with `-100`.
   - Pre-training Step-0 sanity verification across all 5 turn patterns before wasting a single GPU step.
+- v1.2 Robustness & Generalization Features (opt-in CLI flags; 100% backward-compatible):
+  - `--tool_alias_prob`: Randomizes tool names (and optionally parameter keys) across BOTH candidate
+    declarations and target calls/tool responses so the model reads unseen schemas instead of memorizing prefixes.
+  - `--hard_neg_prob` & `--max_distractors`: Injects confusable-pair rival distractors and wider tool pools.
+  - `--perturb_prob`: On-the-fly single-turn quote/polite/punctuation stripping for casual speech robustness.
+  - `--save_epoch_snapshots_dir`: Saves lightweight weights-only epoch snapshots (~1 GB, 0 extra VRAM) for
+    post-training Epoch-1 vs Epoch-2 OOD comparison.
 - 3x+ Speed & Memory Optimizations (numerically exact loss <=1e-7, zero accuracy tradeoff):
   1. Tail-only `lm_head` projection via native `logits_to_keep`: skips projecting masked prompt/tool-declaration
      tokens onto Gemma's 262K vocab (10x-15x less lm_head FLOPs & logits VRAM; 100% DDP-native).
@@ -18,7 +25,9 @@ Optimized for BOTH single-GPU (T4/L4/3090/4090/A100/H100) and Kaggle 2x T4 DDP (
 """
 
 import os
+import re
 import gc
+import copy
 import gzip
 import math
 import json
@@ -116,8 +125,154 @@ def build_multiturn_labels(
 
 
 # ==============================================================================
-# [2/5] Dataset, Pre-Computed Lengths & Dynamic Collation
+# [2/5] Dataset, Pre-Computed Lengths, v1.2 Robustness Augs & Dynamic Collation
 # ==============================================================================
+
+CONFUSABLE_TOOL_GROUPS: List[List[str]] = [
+    ["create_reminder", "create_calendar_event", "get_calendar_events", "set_alarm", "delete_alarm", "snooze_alarm", "dismiss_alarm", "set_timer", "cancel_timer", "set_sleep_timer", "start_stopwatch", "stop_stopwatch"],
+    ["send_chat_message", "send_sms", "send_email", "make_phone_call", "make_video_call", "read_incoming_message", "open_messages", "create_contact", "search_contact"],
+    ["turn_on_flashlight", "turn_off_flashlight", "control_smart_device", "set_brightness_level", "set_dark_mode"],
+    ["control_media", "set_volume_level", "set_ringer_mode", "play_music", "search_youtube"],
+    ["turn_on_wifi", "turn_off_wifi", "open_wifi_settings", "turn_on_bluetooth", "turn_off_bluetooth", "turn_on_hotspot", "turn_off_hotspot", "set_mobile_data", "set_airplane_mode", "set_do_not_disturb", "set_battery_saver", "open_settings"],
+    ["control_car_engine", "control_car_doors", "open_car_trunk", "control_car_windows", "control_car_climate", "check_car_status", "find_my_car"],
+    ["show_map", "navigate_to", "find_nearby_places", "check_traffic", "get_current_location", "share_location"],
+    ["open_application", "close_application", "open_website", "search_google", "search_youtube", "open_camera", "take_photo"],
+    ["create_note", "search_notes", "manage_todo_list", "edit_dictated_text", "clear_notifications", "read_notifications"],
+    ["check_exchange_or_gold_rate", "convert_currency", "convert_units", "calculate", "check_sim_balance"],
+]
+
+ALIAS_VERB_PREFIXES: List[str] = [
+    "order", "book", "split", "dispatch", "fetch", "invoke", "run", "query",
+    "update", "log", "sync", "launch", "adjust", "toggle", "request", "perform",
+    "handle", "apply", "execute", "schedule", "lookup", "submit", "resolve", "retrieve",
+]
+
+PARAM_KEY_ALIASES: Dict[str, List[str]] = {
+    "recipient": ["target_user", "contact_target", "receiver"],
+    "message": ["body_text", "msg_content", "text_body"],
+    "title": ["item_title", "entry_name", "label_text"],
+    "query": ["search_term", "keyword_query", "lookup_text"],
+    "level": ["target_level", "percent_val", "intensity"],
+    "duration_seconds": ["seconds_count", "wait_seconds", "timer_secs"],
+    "location": ["city_name", "place_query", "region"],
+    "destination": ["target_place", "end_location", "dest_point"],
+    "platform": ["chat_app", "service_name", "channel"],
+    "app_name": ["application_id", "target_app", "program"],
+    "site": ["website_key", "portal_name", "web_target"],
+    "datetime": ["scheduled_at", "target_iso_time", "due_datetime"],
+    "time": ["clock_time", "target_time", "wake_time"],
+    "action": ["operation", "cmd_mode", "action_type"],
+    "enabled": ["is_active", "turn_on_flag", "switch_state"],
+    "to": ["recipient_email", "target_address", "mail_to"],
+    "subject": ["mail_subject", "topic_line", "header"],
+    "body": ["mail_body", "email_content", "details"],
+    "contact_name": ["person_name", "callee_name", "contact_label"],
+    "phone_number": ["dial_number", "mobile_num", "tel_number"],
+    "device_name": ["smart_device", "appliance_name", "unit_name"],
+    "text": ["source_text", "input_phrase", "content_str"],
+    "target_language": ["dest_lang", "output_language", "translate_to"],
+    "content": ["note_body", "entry_text", "memo_content"],
+    "item": ["entry_item", "task_text", "target_item"],
+}
+
+_PERTURB_POLITE_MY = [
+    "ကျေးဇူးပြုပြီး", "ကျေးဇူးပြု၍", "တစ်ဆိတ်လောက်", "ခဏလောက်",
+    "ပေးပါဦးနော်", "ပေးပါဦး", "ပေးပါဗျာ", "ပေးပါခင်ဗျာ", "ပေးပါရှင့်", "ပေးပါ",
+    "ခင်ဗျာ", "ဗျာ", "ရှင့်",
+]
+_PERTURB_SINGLE_Q_RE = re.compile(r"(?<![A-Za-z])'([^']+)'")
+_PERTURB_DOUBLE_Q_RE = re.compile(r'"([^"]+)"')
+_PERTURB_EN_POLITE_RE = re.compile(r"\b(please|can you|could you|would you|kindly)\b", re.I)
+
+
+def apply_tool_aliasing(
+    sample_tools: List[Dict[str, Any]],
+    msgs: List[Dict[str, Any]],
+    rng: Any,
+    alias_params_prob: float = 0.5,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Deep-copies and consistently renames ALL candidate tools (and optionally parameter keys)
+    across tool declarations, assistant tool_calls, and tool response messages so the model
+    learns schema-following instead of memorizing fixed tool-name prefixes.
+    """
+    new_tools = copy.deepcopy(sample_tools)
+    new_msgs = copy.deepcopy(msgs)
+
+    used_names = set()
+    name_map: Dict[str, str] = {}
+    param_maps: Dict[str, Dict[str, str]] = {}
+
+    for t in new_tools:
+        fn = t["function"]
+        orig_name = fn["name"]
+        parts = orig_name.split("_", 1)
+        tail = parts[1] if len(parts) > 1 else orig_name
+        # Pick a fresh verb prefix different from the original verb
+        cand_verbs = [v for v in ALIAS_VERB_PREFIXES if v != parts[0]]
+        verb = rng.choice(cand_verbs)
+        alias = f"{verb}_{tail}"
+        if alias in used_names or alias == orig_name:
+            alias = f"{verb}_{tail}_{rng.randint(2, 99)}"
+        used_names.add(alias)
+        name_map[orig_name] = alias
+        fn["name"] = alias
+
+        # Optionally alias 1-2 parameter keys consistently across schema + calls
+        if rng.random() < alias_params_prob:
+            p_schema = fn.get("parameters", {})
+            props = p_schema.get("properties")
+            if isinstance(props, dict) and props:
+                pmap: Dict[str, str] = {}
+                new_props: Dict[str, Any] = {}
+                existing_keys = set(props.keys())
+                for pk, pv in props.items():
+                    if pk in PARAM_KEY_ALIASES:
+                        cands = [a for a in PARAM_KEY_ALIASES[pk] if a not in existing_keys and a not in new_props]
+                        if cands:
+                            ak = rng.choice(cands)
+                            pmap[pk] = ak
+                            new_props[ak] = pv
+                            continue
+                    new_props[pk] = pv
+                if pmap:
+                    p_schema["properties"] = new_props
+                    if isinstance(p_schema.get("required"), list):
+                        p_schema["required"] = [pmap.get(r, r) for r in p_schema["required"]]
+                    param_maps[orig_name] = pmap
+
+    for m in new_msgs:
+        if m.get("tool_calls"):
+            for tc in m["tool_calls"]:
+                f_obj = tc.get("function", {})
+                orig_fn = f_obj.get("name")
+                if orig_fn in name_map:
+                    f_obj["name"] = name_map[orig_fn]
+                if orig_fn in param_maps and isinstance(f_obj.get("arguments"), dict):
+                    pmap = param_maps[orig_fn]
+                    f_obj["arguments"] = {pmap.get(k, k): v for k, v in f_obj["arguments"].items()}
+        elif m.get("role") == "tool" and m.get("name") in name_map:
+            m["name"] = name_map[m["name"]]
+
+    return new_tools, new_msgs
+
+
+def perturb_user_prompt(text: str, rng: Any) -> str:
+    """Lightly perturbs a single-turn user prompt (strips quotes/polite wrappers/punct)
+    while keeping all semantic slots intact.
+    """
+    s = text
+    if rng.random() < 0.7:
+        s = _PERTURB_SINGLE_Q_RE.sub(r"\1", s)
+        s = _PERTURB_DOUBLE_Q_RE.sub(r"\1", s)
+    if rng.random() < 0.7:
+        for w in _PERTURB_POLITE_MY:
+            s = s.replace(w, "")
+        s = _PERTURB_EN_POLITE_RE.sub("", s)
+    if rng.random() < 0.7:
+        s = re.sub(r"[။၊\.\?!]+$", "", s.strip())
+    s = re.sub(r"\s+", " ", s).strip()
+    return s if len(s) >= 4 else text
+
 
 def estimate_row_lengths(messages_list: List[List[Dict[str, Any]]]) -> List[int]:
     """Fast O(N) approximate length estimator (~0.2s for 87K rows) for LengthGroupedSampler."""
@@ -150,6 +305,10 @@ class FunctionGemmaDataset(torch.utils.data.Dataset):
         tokenizer: Any,
         max_seq_length: int = 3072,
         num_distractors: int = 5,
+        max_distractors: int = 0,
+        hard_neg_prob: float = 0.0,
+        tool_alias_prob: float = 0.0,
+        perturb_prob: float = 0.0,
         is_eval: bool = False,
         seed: int = 42,
     ):
@@ -159,8 +318,22 @@ class FunctionGemmaDataset(torch.utils.data.Dataset):
         self.tokenizer = tokenizer
         self.max_seq_length = max_seq_length
         self.num_distractors = max(1, num_distractors)
+        self.max_distractors = max_distractors
+        self.hard_neg_prob = 0.0 if is_eval else max(0.0, min(1.0, hard_neg_prob))
+        self.tool_alias_prob = 0.0 if is_eval else max(0.0, min(1.0, tool_alias_prob))
+        self.perturb_prob = 0.0 if is_eval else max(0.0, min(1.0, perturb_prob))
         self.is_eval = is_eval
         self.seed = seed
+
+        # Build fast lookup from tool_name -> rival tool names present in global_tools
+        self.rivals_by_tool: Dict[str, List[str]] = {}
+        valid_set = set(self.all_tool_names)
+        for grp in CONFUSABLE_TOOL_GROUPS:
+            present = [n for n in grp if n in valid_set]
+            for n in present:
+                prev = set(self.rivals_by_tool.get(n, []))
+                prev.update(x for x in present if x != n)
+                self.rivals_by_tool[n] = sorted(prev)
 
         self.model_start_ids = tokenizer.encode("<start_of_turn>model\n", add_special_tokens=False)
         self.end_turn_ids = tokenizer.encode("<end_of_turn>", add_special_tokens=False)
@@ -195,9 +368,26 @@ class FunctionGemmaDataset(torch.utils.data.Dataset):
             distractor_names = rng.sample(pool, k)
         else:
             lo = min(len(pool), max(2, self.num_distractors - 2))
-            hi = min(len(pool), self.num_distractors + 2)
+            hi_target = self.max_distractors if self.max_distractors > 0 else (self.num_distractors + 2)
+            hi = min(len(pool), max(lo, hi_target))
             k = rng.randint(lo, hi)
-            distractor_names = rng.sample(pool, k)
+
+            distractor_names = []
+            if self.hard_neg_prob > 0.0 and called_ordered and rng.random() < self.hard_neg_prob:
+                rival_pool = []
+                for cn in called_ordered:
+                    for rv in self.rivals_by_tool.get(cn, ()):
+                        if rv not in called_set and rv not in rival_pool:
+                            rival_pool.append(rv)
+                if rival_pool:
+                    n_hard = min(len(rival_pool), k, rng.randint(1, 3))
+                    distractor_names.extend(rng.sample(rival_pool, n_hard))
+
+            rem_k = k - len(distractor_names)
+            if rem_k > 0:
+                chosen_set = set(distractor_names)
+                rem_pool = [n for n in pool if n not in chosen_set]
+                distractor_names.extend(rng.sample(rem_pool, min(rem_k, len(rem_pool))))
 
         selected_names = called_ordered + distractor_names
         rng.shuffle(selected_names)
@@ -206,6 +396,13 @@ class FunctionGemmaDataset(torch.utils.data.Dataset):
     def __getitem__(self, idx: int) -> Dict[str, List[int]]:
         msgs = self.messages_list[idx]
         sample_tools = self._select_candidate_tools(msgs, idx)
+
+        if not self.is_eval:
+            if self.perturb_prob > 0.0 and len(msgs) == 3 and random.random() < self.perturb_prob:
+                msgs = copy.deepcopy(msgs)
+                msgs[1]["content"] = perturb_user_prompt(msgs[1]["content"], random)
+            if self.tool_alias_prob > 0.0 and random.random() < self.tool_alias_prob:
+                sample_tools, msgs = apply_tool_aliasing(sample_tools, msgs, random)
 
         text = self.tokenizer.apply_chat_template(
             msgs,
@@ -569,6 +766,29 @@ class LiveProgressCallback(TrainerCallback):
             )
 
 
+class EpochSnapshotCallback(TrainerCallback):
+    """Saves lightweight weights+tokenizer snapshots (~1 GB, no optimizer state, 0 extra VRAM)
+    at the end of each epoch so post-training benchmarks can compare Epoch 1 vs Epoch 2 cleanly.
+    """
+
+    def __init__(self, snapshot_dir: str, tokenizer: Any):
+        self.snapshot_dir = snapshot_dir
+        self.tokenizer = tokenizer
+
+    def on_epoch_end(self, args, state, control, model=None, **kwargs):
+        ep_num = max(1, int(round(state.epoch or 1.0)))
+        out_dir = os.path.join(self.snapshot_dir, f"epoch_{ep_num}")
+        if state.is_world_process_zero and model is not None:
+            os.makedirs(out_dir, exist_ok=True)
+            unwrapped = model.module if hasattr(model, "module") else model
+            print(f"\n[Snapshot] Saving lightweight weights-only Epoch {ep_num} snapshot -> '{out_dir}'...", flush=True)
+            unwrapped.save_pretrained(out_dir)
+            self.tokenizer.save_pretrained(out_dir)
+            print(f"[Snapshot] Epoch {ep_num} snapshot saved cleanly (weights + tokenizer only).", flush=True)
+        if torch.distributed.is_available() and torch.distributed.is_initialized():
+            torch.distributed.barrier()
+
+
 # ==============================================================================
 # [4/5] Zero-Null Parquet / JSONL Loader & DDP-Safe Resolver
 # ==============================================================================
@@ -654,6 +874,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--warmup_ratio", type=float, default=0.03)
     parser.add_argument("--max_seq_length", type=int, default=3072)
     parser.add_argument("--num_distractors", type=int, default=5)
+    parser.add_argument("--max_distractors", type=int, default=0, help="Upper bound for random training distractors (0 = num_distractors + 2).")
+    parser.add_argument("--hard_neg_prob", type=float, default=0.0, help="Probability [0..1] of injecting confusable-pair rival distractors during training (v2 rec: 0.40).")
+    parser.add_argument("--tool_alias_prob", type=float, default=0.0, help="Probability [0..1] of randomizing candidate/target tool names during training for zero-shot generalization (v2 rec: 0.20).")
+    parser.add_argument("--perturb_prob", type=float, default=0.0, help="Probability [0..1] of light on-the-fly quote/polite/punct stripping on single-turn training prompts (v2 rec: 0.15).")
+    parser.add_argument("--save_epoch_snapshots_dir", type=str, default=None, help="Optional dir to save lightweight weights-only snapshot at each epoch end (~1 GB/epoch, 0 extra VRAM).")
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--logging_steps", type=int, default=20)
     parser.add_argument("--eval_steps", type=int, default=0, help="If >0 evaluate & save every N steps; otherwise per epoch.")
@@ -720,9 +945,18 @@ def main() -> None:
         tokenizer,
         max_seq_length=args.max_seq_length,
         num_distractors=args.num_distractors,
+        max_distractors=args.max_distractors,
+        hard_neg_prob=args.hard_neg_prob,
+        tool_alias_prob=args.tool_alias_prob,
+        perturb_prob=args.perturb_prob,
         is_eval=False,
         seed=args.seed,
     )
+    if is_main_process() and (args.tool_alias_prob > 0 or args.hard_neg_prob > 0 or args.perturb_prob > 0 or args.max_distractors > 0):
+        print(
+            f"[v1.2 Robustness] tool_alias_prob={args.tool_alias_prob:.2f} | hard_neg_prob={args.hard_neg_prob:.2f} | "
+            f"perturb_prob={args.perturb_prob:.2f} | max_distractors={args.max_distractors or (args.num_distractors + 2)}"
+        )
     eval_dataset = FunctionGemmaDataset(
         eval_msgs,
         global_tools,
@@ -861,7 +1095,7 @@ def main() -> None:
         num_train_epochs=args.epochs,
         logging_steps=args.logging_steps,
         disable_tqdm=True,
-        save_total_limit=2,
+        save_total_limit=1 if args.save_epoch_snapshots_dir else 2,
         load_best_model_at_end=True,
         metric_for_best_model="eval_loss",
         greater_is_better=False,
@@ -878,13 +1112,17 @@ def main() -> None:
         **extra_kwargs,
     )
 
+    callbacks_list: List[TrainerCallback] = [LiveProgressCallback(total_steps=total_steps)]
+    if args.save_epoch_snapshots_dir:
+        callbacks_list.append(EpochSnapshotCallback(args.save_epoch_snapshots_dir, tokenizer))
+
     trainer = CleanCausalTrainer(
         model=model,
         args=training_args,
         train_dataset=train_dataset,
         eval_dataset=eval_dataset,
         data_collator=make_causal_collate_fn(pad_token_id, pad_to_multiple_of=8),
-        callbacks=[LiveProgressCallback(total_steps=total_steps)],
+        callbacks=callbacks_list,
         train_lengths=train_lengths,
         use_length_grouping=not args.no_group_by_length,
         use_tail_logits=True,
