@@ -1,4 +1,4 @@
-"""Automated unit & regression tests for Hey-Function-Burmese v1.1 (`train.py` & `evaluate.py`).
+"""Automated unit & regression tests for Hey-Function-Burmese v1.2 (`train.py`, `evaluate.py`, `torture_test_xray.py`, `stress_test_live.py`).
 
 Run with:
   python tests/test_pipeline.py
@@ -18,6 +18,8 @@ if ROOT_DIR not in sys.path:
 
 import train as tr
 import evaluate as ev
+import torture_test_xray as xray
+import stress_test_live as stl
 
 
 def _make_dummy_tools(n: int):
@@ -93,7 +95,6 @@ def test_multiblock_loss_masking():
     rs = [104]       # <start_function_response>
     re_ = [105]      # <end_function_response>
 
-    # developer/user -> model(call1) -> resp1(payload) -> model(call2) -> resp2(payload) -> model(final) -> end_turn
     seq = (
         [1, 2, 3]          # dev/user (masked)
         + ms               # model start (masked)
@@ -135,14 +136,12 @@ def test_chunked_ce_numerical_equivalence():
     labels = torch.full((B, L), -100, dtype=torch.long)
     labels[:, 20:] = torch.randint(0, V, (B, L - 20))
 
-    # Reference full F.cross_entropy
     ref_loss = F.cross_entropy(logits_full[:, :-1].reshape(-1, V), labels[:, 1:].reshape(-1), ignore_index=-100)
     ref_loss.backward()
     ref_grad = logits_full.grad.clone()
 
-    # Tail-sliced logits_to_keep + chunked_cross_entropy
     logits_copy = logits_full.detach().clone().requires_grad_(True)
-    first_sup = 19  # labels[:, 20] is first supervised -> shift needs index 19
+    first_sup = 19
     tail_logits = logits_copy[:, first_sup:, :]
     tail_labels = labels[:, first_sup:]
     chunk_loss = tr.chunked_cross_entropy(tail_logits, tail_labels, chunk_size=7, ignore_index=-100)
@@ -153,7 +152,6 @@ def test_chunked_ce_numerical_equivalence():
     assert loss_diff < 1e-6, f"Loss diff too high: {loss_diff}"
     assert grad_diff < 1e-6, f"Grad diff too high: {grad_diff}"
 
-    # Verify global GA token averaging (num_items_in_batch)
     micro1_l, micro1_y = logits_full[:2].detach(), labels[:2]
     micro2_l, micro2_y = logits_full[2:].detach(), labels[2:]
     total_toks = int((labels[:, 1:] != -100).sum().item())
@@ -167,7 +165,6 @@ def test_chunked_ce_numerical_equivalence():
 
 def test_strict_per_tool_grounding():
     """v1.1 Fix 3: Strict per-tool grounding passes valid EN/MY replies and catches single-field hallucinations."""
-    # Positive checks
     assert ev.check_summary_grounding(
         "check_sim_balance",
         {"operator": "mpt", "balance_mmk": 2800, "data_remaining_mb": 2450},
@@ -198,39 +195,36 @@ def test_strict_per_tool_grounding():
         {"status": "sent", "platform": "whatsapp", "recipient": "အဖေ"},
         "အဖေ ဆီ ဝှက်စ်အက်ပ် ကနေ စာပို့ပေးပြီးပါပြီ။",
     )
-
-    # Negative checks (MUST FAIL — old `any()` / `len>=8` heuristic used to wrongly pass these!)
     assert not ev.check_summary_grounding(
         "check_sim_balance",
         {"operator": "mpt", "balance_mmk": 2800, "data_remaining_mb": 2450},
-        "Your balance is 2,800 MMK and 500 MB data left.",  # balance right, data WRONG!
+        "Your balance is 2,800 MMK and 500 MB data left.",
     )
     assert not ev.check_summary_grounding(
         "get_weather",
         {"location": "Pathein", "temperature_c": 30, "condition": "cloudy", "humidity_percent": 85},
-        "Pathein is currently 30°C with 40% humidity.",  # temp right, humidity WRONG!
+        "Pathein is currently 30°C with 40% humidity.",
     )
     assert not ev.check_summary_grounding(
         "check_exchange_or_gold_rate",
         {"item": "usd", "rate": "4,450 MMK per USD"},
-        "Today USD rate is around 3,100 MMK.",  # hallucinated rate!
+        "Today USD rate is around 3,100 MMK.",
     )
     assert not ev.check_summary_grounding(
         "translate_text",
         {"source": "Happy Birthday", "target_language": "French", "translated_text": "Joyeux anniversaire"},
-        "In French, 'Happy Birthday' is 'Bonjour'.",  # hallucinated translation despite len >= 8!
+        "In French, 'Happy Birthday' is 'Bonjour'.",
     )
     assert not ev.check_summary_grounding(
         "send_chat_message",
         {"status": "sent", "platform": "telegram", "recipient": "Ko Kyaw"},
-        "Sent your Telegram message to Ma Thida.",  # wrong recipient!
+        "Sent your Telegram message to Ma Thida.",
     )
     print("[PASS] test_strict_per_tool_grounding")
 
 
 def test_e2e_multiturn_chaining_and_failure_propagation():
     """v1.1 Fix 3b: Verify true E2E Turn-1 -> Turn-2 chaining & automatic Turn-2 fail when Turn-1 fails."""
-    # Case 1: mt_2b_clarify Turn-1 passes (abstains cleanly) -> Turn-2 uses model's ACTUAL Turn-1 text
     ms_2b = [
         {"role": "developer", "content": "sys"},
         {"role": "user", "content": "Alarm ပေးထား"},
@@ -243,15 +237,13 @@ def test_e2e_multiturn_chaining_and_failure_propagation():
 
     chained_ok = ev.build_e2e_turn2_prompt_msgs(p1, "ဘယ်အချိန်ထားရမလဲ။<end_of_turn>", p2)
     assert chained_ok is not None
-    assert chained_ok[2]["content"] == "ဘယ်အချိန်ထားရမလဲ။", "Turn-2 must use model's actual Turn-1 text, not gold!"
+    assert chained_ok[2]["content"] == "ဘယ်အချိန်ထားရမလဲ။"
 
-    # Case 2: mt_2b_clarify Turn-1 FAILS (false-positive tool call!) -> Turn-2 MUST return None (no gold rescue)
     chained_fail = ev.build_e2e_turn2_prompt_msgs(
         p1, "<start_function_call>call:set_alarm{time:<escape>06:00 AM<escape>}<end_function_call>", p2
     )
-    assert chained_fail is None, "Failed Turn-1 must prevent Turn-2 gold rescue!"
+    assert chained_fail is None
 
-    # Case 3: Sentinel "<E2E_TURN1_FAILED>" must NEVER pass no_call_ok in score_and_report
     ms_2a = [
         {"role": "developer", "content": "sys"},
         {"role": "user", "content": "Check battery"},
@@ -288,12 +280,12 @@ def test_point2_full_msgs_kept_as_is():
         {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "tool_17", "arguments": {}}}]},
     ]
     sel = ev.select_eval_tools(ms_2d, tmap, names, num_distractors=5, seed=42, row_idx=0)
-    assert "tool_17" in {t["function"]["name"] for t in sel}, "Turn-1 must include target tool as temptation trap!"
+    assert "tool_17" in {t["function"]["name"] for t in sel}
     print("[PASS] test_point2_full_msgs_kept_as_is")
 
 
 def test_v12_tool_aliasing_consistency():
-    """v1.2: Tool-name & param-key aliasing must rename declarations, calls, and role='tool' consistently without mutating inputs."""
+    """v1.2: Tool-name & param-key aliasing renames declarations, calls, and role='tool' consistently without mutating inputs."""
     tools = [
         {
             "type": "function",
@@ -336,25 +328,20 @@ def test_v12_tool_aliasing_consistency():
 
     rng = random.Random(123)
     aliased_tools, aliased_msgs = tr.apply_tool_aliasing(tools, msgs_2a, rng, alias_params_prob=1.0)
+    assert tools == orig_tools_snap and msgs_2a == orig_msgs_snap
 
-    # Original objects must NEVER be mutated
-    assert tools == orig_tools_snap, "Original tools list mutated!"
-    assert msgs_2a == orig_msgs_snap, "Original messages list mutated!"
-
-    # Every candidate tool gets a unique new name
     new_names = [t["function"]["name"] for t in aliased_tools]
     assert len(set(new_names)) == len(new_names) == 2
     assert "send_chat_message" not in new_names and "create_reminder" not in new_names
 
-    # Call name, role='tool' name, and aliased arg keys match declared schema 100%
     decl_by_name = {t["function"]["name"]: t["function"]["parameters"] for t in aliased_tools}
     call_fn = aliased_msgs[2]["tool_calls"][0]["function"]
     assert call_fn["name"] in decl_by_name
-    assert aliased_msgs[3]["name"] == call_fn["name"], "role='tool' name did not follow aliased call name!"
+    assert aliased_msgs[3]["name"] == call_fn["name"]
     decl_props = set(decl_by_name[call_fn["name"]]["properties"].keys())
     decl_req = set(decl_by_name[call_fn["name"]]["required"])
     call_keys = set(call_fn["arguments"].keys())
-    assert call_keys == decl_props == decl_req, f"Aliased param mismatch: {call_keys} vs {decl_props} vs {decl_req}"
+    assert call_keys == decl_props == decl_req
     assert set(call_fn["arguments"].values()) == {"telegram", "Ko Min", "hi"}
     print("[PASS] test_v12_tool_aliasing_consistency")
 
@@ -383,8 +370,8 @@ def test_v12_hard_negatives_and_wide_distractors():
         sel = ds._select_candidate_tools(msgs, 0)
         sel_names = {t["function"]["name"] for t in sel}
         assert "create_reminder" in sel_names
-        assert sel_names & rivals_expected, f"Hard-negative rival missing: {sel_names}"
-        assert 5 <= len(sel) <= 16  # 1 called + [4..15] distractors
+        assert sel_names & rivals_expected
+        assert 5 <= len(sel) <= 16
     print("[PASS] test_v12_hard_negatives_and_wide_distractors")
 
 
@@ -392,9 +379,8 @@ def test_v12_prompt_perturbation_and_eval_purity():
     """v1.2: Perturbation strips quotes/polite safely and is_eval=True disables all train-only augmentations."""
     rng = random.Random(7)
     raw = "ကျေးဇူးပြုပြီး ကိုမင်း ဆီ 'အိမ်ရောက်ပြီ' လို့ ပို့ပေးပါ။"
-    out = tr.perturb_user_prompt(raw, rng)
-    assert len(out) >= 4
-    # Short prompts must never become empty
+    out = tr.perturb_user_prompt(raw, rng, protected_values=["ကိုမင်း", "အိမ်ရောက်ပြီ"])
+    assert len(out) >= 4 and "ကိုမင်း" in out and "အိမ်ရောက်ပြီ" in out
     assert tr.perturb_user_prompt("ပေးပါ", rng) == "ပေးပါ"
 
     tools = _make_dummy_tools(6)
@@ -407,10 +393,89 @@ def test_v12_prompt_perturbation_and_eval_purity():
     print("[PASS] test_v12_prompt_perturbation_and_eval_purity")
 
 
+def test_v12_perturb_protects_gold_args_strictly():
+    """Regression guard: perturb_user_prompt must NEVER delete 'Please'/'Could you'/'I'm'/'ပေးပါ' or periods inside gold arguments."""
+    cases = [
+        (
+            "Please send an email to nankhin@corp.mm with the subject 'Meeting' and the body 'I'm confirming our call. Please confirm.'",
+            ["nankhin@corp.mm", "Meeting", "I'm confirming our call. Please confirm."],
+        ),
+        (
+            "ကျေးဇူးပြုပြီး ကိုအောင် ကို 'ခဏလောက် စောင့်ပေးပါ' လို့ စာပို့ပေးပါ။",
+            ["ကိုအောင်", "ခဏလောက် စောင့်ပေးပါ"],
+        ),
+        (
+            "Please translate \"Could you help me?\" to Burmese.",
+            ["Could you help me?", "Burmese"],
+        ),
+    ]
+    for seed in range(25):
+        rng = random.Random(seed)
+        for text, gold_vals in cases:
+            out = tr.perturb_user_prompt(text, rng, protected_values=gold_vals)
+            for gv in gold_vals:
+                assert gv in out, f"Gold arg {gv!r} corrupted!\n  ORIG: {text}\n  PERT: {out}"
+    print("[PASS] test_v12_perturb_protects_gold_args_strictly")
+
+
+def test_xray_mutate_protects_emails_and_proper_nouns():
+    """Regression guard: torture_test_xray.mutate_adversarial must never break email dots or protected gold args."""
+    orig = "Please save a new contact: first name Ma, last name Aye Aye, email ayeaye@tech.mm."
+    gold = ["Ma", "Aye Aye", "ayeaye@tech.mm"]
+    mut = xray.mutate_adversarial(orig, "en", protected_values=gold)
+    for gv in gold:
+        assert gv in mut, f"mutate_adversarial corrupted {gv!r}: {mut!r}"
+    print("[PASS] test_xray_mutate_protects_emails_and_proper_nouns")
+
+
+def test_stress_live_zero_ood_leakage():
+    """Regression guard: All 18 WILD_OOD_TESTS must have 0 exact/punct-stripped overlap with train.parquet."""
+    train_pq = os.path.join(ROOT_DIR, "train.parquet")
+    if not os.path.isfile(train_pq):
+        print("[SKIP] test_stress_live_zero_ood_leakage (train.parquet not found)")
+        return
+    _, tr_msgs = tr.load_dataset_split(train_pq)
+    tr_norm = {xray.strip_punct(m[1]["content"]) for m in tr_msgs}
+    leaks = [q for _, q in stl.WILD_OOD_TESTS if xray.strip_punct(q) in tr_norm]
+    assert not leaks, f"WILD_OOD_TESTS leaked into train.parquet: {leaks}"
+    print("[PASS] test_stress_live_zero_ood_leakage (0/18 leaked)")
+
+
+def test_v12_aliasing_collision_free_and_worker_rng():
+    """Verify collision-free aliasing across identical-tail tools and per-worker RNG isolation."""
+    tools = [
+        {"type": "function", "function": {"name": "start_stopwatch", "description": "Start", "parameters": {"type": "object", "properties": {}}}},
+        {"type": "function", "function": {"name": "stop_stopwatch", "description": "Stop", "parameters": {"type": "object", "properties": {}}}},
+        {"type": "function", "function": {"name": "run_stopwatch", "description": "Run", "parameters": {"type": "object", "properties": {}}}},
+    ]
+    msgs = [
+        {"role": "developer", "content": "sys\n"},
+        {"role": "user", "content": "restart stopwatch"},
+        {"role": "assistant", "tool_calls": [
+            {"type": "function", "function": {"name": "stop_stopwatch", "arguments": {}}},
+            {"type": "function", "function": {"name": "start_stopwatch", "arguments": {}}},
+        ]},
+    ]
+    orig_set = {t["function"]["name"] for t in tools}
+    rng = random.Random(99)
+    for _ in range(100):
+        at, am = tr.apply_tool_aliasing(tools, msgs, rng)
+        anames = [t["function"]["name"] for t in at]
+        assert len(anames) == len(set(anames)) == 3
+        assert not (set(anames) & orig_set), f"Alias collided with original name: {anames}"
+        called = [tc["function"]["name"] for tc in am[2]["tool_calls"]]
+        assert all(c in anames for c in called) and called[0] != called[1]
+    ds = tr.FunctionGemmaDataset([msgs], tools, _TinyDummyTokenizer(), num_distractors=2, max_distractors=10, is_eval=False)
+    sel_compact = ds._select_candidate_tools(msgs, 0, max_distractors_override=1)
+    assert len(sel_compact) == 3  # 2 called + 1 compact distractor
+    assert ds._get_train_rng() is ds._get_train_rng()  # stable within same worker PID
+    print("[PASS] test_v12_aliasing_collision_free_and_worker_rng")
+
+
 def test_v12_loss_masking_with_all_augs_active():
     """v1.2: Real FunctionGemma tokenizer + Jinja template renders cleanly and passes loss-masking sanity when all augs=1.0."""
-    model_dir = r"c:\Users\My Computer\Desktop\Data\Hey-Function-270M"
-    eval_pq = r"c:\Users\My Computer\Desktop\Data\eval.parquet"
+    model_dir = os.path.join(ROOT_DIR, "Hey-Function-270M")
+    eval_pq = os.path.join(ROOT_DIR, "eval.parquet")
     if not (os.path.isdir(model_dir) and os.path.isfile(eval_pq)):
         print("[SKIP] test_v12_loss_masking_with_all_augs_active (local model/eval not found)")
         return
@@ -424,7 +489,7 @@ def test_v12_loss_masking_with_all_augs_active():
         is_eval=False, seed=42,
     )
     tr.verify_loss_masking_sanity(ds, split_name="v12_all_augs_1.0", required_patterns=["st_call", "st_nocall", "mt_2a", "mt_2b_2d", "mt_2c"])
-    print("[PASS] test_v12_loss_masking_with_all_augs_active")
+    print("[PASS] test_v12_loss_masking_with_all_augs_1.0")
 
 
 def main():
@@ -438,8 +503,12 @@ def main():
     test_v12_tool_aliasing_consistency()
     test_v12_hard_negatives_and_wide_distractors()
     test_v12_prompt_perturbation_and_eval_purity()
+    test_v12_perturb_protects_gold_args_strictly()
+    test_xray_mutate_protects_emails_and_proper_nouns()
+    test_stress_live_zero_ood_leakage()
+    test_v12_aliasing_collision_free_and_worker_rng()
     test_v12_loss_masking_with_all_augs_active()
-    print("\nALL 11 UNIT & REGRESSION TESTS PASSED 100%!")
+    print("\nALL 15 UNIT & REGRESSION TESTS PASSED 100%!")
 
 
 if __name__ == "__main__":

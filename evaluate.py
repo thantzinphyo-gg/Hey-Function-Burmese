@@ -679,8 +679,10 @@ def _eval_worker_single_gpu(
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token_id = tokenizer.eos_token_id or 0
 
-    # CRITICAL for T4 (SM 7.5): Gemma 3 overflows pure float16 -> use bf16 on Ampere+, float32 on T4 (only 1.08 GB for 270M!)
-    if precision == "bf16" or (precision == "auto" and use_cuda and torch.cuda.is_bf16_supported()):
+    # CRITICAL for T4 (SM 7.5): Gemma 3 overflows pure float16 and PyTorch 2.6+ emulates bf16 slowly on SM 7.5
+    # -> use native bf16 ONLY on Ampere+ (SM >= 8.0), and native float32 on T4/CPU (only 1.08 GB for 270M!)
+    is_ampere_plus = bool(use_cuda and torch.cuda.get_device_capability(rank)[0] >= 8)
+    if precision == "bf16" or (precision == "auto" and is_ampere_plus and torch.cuda.is_bf16_supported()):
         load_dtype = torch.bfloat16
     elif precision == "fp16":
         load_dtype = torch.float16

@@ -18,7 +18,7 @@ import argparse
 import torch
 import pyarrow.parquet as pq
 from collections import Counter
-from transformers import AutoTokenizer, AutoModelForCausalLM
+from transformers import AutoTokenizer, AutoModelForCausalLM, __version__ as tf_ver
 
 DATA_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DATA_DIR)
@@ -51,13 +51,29 @@ def skeletonize(text: str, args_list: list) -> str:
     return re.sub(r"\s+", " ", s).strip().lower()
 
 
-def mutate_adversarial(text: str, lang: str) -> str:
-    """Brutally degrades clean phrasing: strips quotes, polite wrappers, punctuation + injects STT typos."""
+def mutate_adversarial(text: str, lang: str, protected_values: list = None) -> str:
+    """Brutally degrades clean phrasing: strips quotes, polite wrappers, sentence punct + injects STT typos
+    while protecting verbatim gold argument values (emails, message bodies, proper nouns) from corruption.
+    """
+    verbatim = sorted(
+        {v for v in (protected_values or []) if isinstance(v, str) and len(v) >= 2 and v in text},
+        key=len,
+        reverse=True,
+    )
+    placeholders = []
     s = text
-    # 1. Remove quotes around arguments
+    for idx, val in enumerate(verbatim):
+        if val in s:
+            tok_ph = f"__XRAYPH{idx}__"
+            s = s.replace(val, tok_ph)
+            placeholders.append((tok_ph, val))
+
+    # 1. Remove quotes around arguments (outer quotes around protected values or plain spans)
+    s = re.sub(r"(?<![A-Za-z])'(__XRAYPH\d+__)'", r"\1", s)
+    s = re.sub(r'"(__XRAYPH\d+__)"', r"\1", s)
     s = re.sub(r"(?<![A-Za-z])'([^']+)'", r"\1", s)
     s = re.sub(r'"([^"]+)"', r"\1", s)
-    # 2. Strip polite wrappers (Burmese & English)
+    # 2. Strip polite wrappers (Burmese & English) outside protected arguments
     for p in [
         "ကျေးဇူးပြုပြီး", "ကျေးဇူးပြု၍", "တစ်ဆိတ်လောက်", "ခဏလောက်", "ခဏလေး",
         "ပေးပါဦးနော်", "ပေးပါဦး", "ပေးပါဗျာ", "ပေးပါခင်ဗျာ", "ပေးပါရှင့်", "ပေးပါ",
@@ -66,9 +82,10 @@ def mutate_adversarial(text: str, lang: str) -> str:
     ]:
         s = s.replace(p, "")
     s = re.sub(r"\b(please|can you|could you|would you|kindly|for me)\b", "", s, flags=re.I)
-    # 3. Strip sentence punctuation
-    s = re.sub(r"[။၊\.\?!]", " ", s)
-    # 4. Inject realistic Burmese STT tone-drop / spelling typos
+    # 3. Strip sentence punctuation without destroying decimals or email dots
+    s = re.sub(r"[။၊\?!]", " ", s)
+    s = re.sub(r"(?<!\w)\.(?!\w)|(?<=\w)\.(?=\s|$)", " ", s)
+    # 4. Inject realistic Burmese STT tone-drop / spelling typos (outside protected arguments)
     if lang in ("my", "code_switch"):
         for src, dst in [("ပို့", "ပို"), ("ဖွင့်", "ဖွင်"), ("ဖျက်", "ဖျတ်"), ("ကြည့်", "ကြည်"), ("လျှော့", "လျှော")]:
             if src in s:
@@ -76,6 +93,12 @@ def mutate_adversarial(text: str, lang: str) -> str:
                 break
     else:
         s = s.lower()
+
+    # Restore protected gold arguments (keep original case/dots inside emails, names, and quoted titles!)
+    for tok_ph, val in reversed(placeholders):
+        s = s.replace(tok_ph, val)
+        s = s.replace(tok_ph.lower(), val)
+
     s = re.sub(r"\s+", " ", s).strip()
     return s if len(s) >= 4 else text
 
@@ -164,16 +187,26 @@ def main():
     )
     print(f"[Data] Strict unseen-skeleton pools: my={len(unseen_pool['my'])}, cs={len(unseen_pool['code_switch'])}, en={len(unseen_pool['en'])}", flush=True)
 
-    dev_str = "CUDA" if torch.cuda.is_available() else "CPU"
-    print(f"[Model] Loading {args.model_path} on {dev_str}...", flush=True)
-    tok = AutoTokenizer.from_pretrained(args.model_path)
-    if torch.cuda.is_available():
-        # Gemma 3 requires bfloat16 (never raw float16, which can overflow on T4 SM 7.5!)
-        model = AutoModelForCausalLM.from_pretrained(
-            args.model_path, dtype=torch.bfloat16, device_map="auto"
-        ).eval()
+    use_cuda = torch.cuda.is_available()
+    dev_str = "CUDA" if use_cuda else "CPU"
+    if use_cuda:
+        is_ampere_plus = torch.cuda.get_device_capability(0)[0] >= 8
+        load_dtype = torch.bfloat16 if (is_ampere_plus and torch.cuda.is_bf16_supported()) else torch.float32
+        device = "cuda:0"
     else:
-        model = AutoModelForCausalLM.from_pretrained(args.model_path, dtype=torch.float32).eval()
+        load_dtype = torch.float32
+        device = "cpu"
+    print(f"[Model] Loading {args.model_path} on {dev_str} ({load_dtype})...", flush=True)
+    tok = AutoTokenizer.from_pretrained(args.model_path)
+    dtype_kw = {"dtype": load_dtype} if int(tf_ver.split(".")[0]) >= 5 else {"torch_dtype": load_dtype}
+    model = AutoModelForCausalLM.from_pretrained(
+        args.model_path, low_cpu_mem_usage=True, **dtype_kw
+    ).to(device).eval()
+    if hasattr(model, "generation_config") and model.generation_config is not None:
+        model.generation_config.do_sample = False
+        for attr in ("temperature", "top_p", "top_k"):
+            if hasattr(model.generation_config, attr):
+                setattr(model.generation_config, attr, None)
     stop_ids = [
         t for t in (
             tok.eos_token_id,
@@ -205,8 +238,9 @@ def main():
         if not f1:
             l1_fails.append({"eval_idx": idx, "lang": lang, "user": msgs[1]["content"], "gold": gold, "pred": p1, "raw": gen1[:140]})
 
-        # Mutated adversarial version of the EXACT same prompt
-        mut_u = mutate_adversarial(msgs[1]["content"], lang)
+        # Mutated adversarial version of the EXACT same prompt (protects gold slot text from corruption)
+        gold_str_vals = [v for c in gold for v in c["arguments"].values() if isinstance(v, str)]
+        mut_u = mutate_adversarial(msgs[1]["content"], lang, protected_values=gold_str_vals)
         mut_msgs = [msgs[0], {"role": "user", "content": mut_u}]
         gen2, _, _ = generate_one(model, tok, stop_ids, mut_msgs, sel_tools)
         n2, f2, p2, m2 = parse_and_grade(gen2, gold)
@@ -254,7 +288,10 @@ def main():
          [{"name": "turn_on_flashlight", "arguments": {}}]),
         ("flashlight_vs_smart_2", "အိပ်ခန်းမီး ဖွင့်ပေးပါ",
          ["turn_on_flashlight", "turn_off_flashlight", "control_smart_device", "set_brightness_level"],
-         [{"name": "control_smart_device", "arguments": {"device_name": "bedroom light", "action": "turn_on"}}]),
+         [
+             [{"name": "control_smart_device", "arguments": {"device_name": "အိပ်ခန်းမီး", "action": "turn_on"}}],
+             [{"name": "control_smart_device", "arguments": {"device_name": "bedroom light", "action": "turn_on"}}],
+         ]),
         ("brightness_abs_trap", "မျက်စိစူးတယ် အလင်း ၂၀% အထိ လျှော့ပေး",
          ["turn_on_flashlight", "turn_off_flashlight", "control_smart_device", "set_brightness_level"],
          [{"name": "set_brightness_level", "arguments": {"level": 20}}]),
@@ -281,7 +318,17 @@ def main():
     for cid, u_txt, cand_names, gold in trap_cases:
         sel = [tmap[n] for n in cand_names if n in tmap]
         gen, _, _ = generate_one(model, tok, stop_ids, [dev_msg, {"role": "user", "content": u_txt}], sel)
-        n_ok, f_ok, pred, mal = parse_and_grade(gen, gold)
+        # Support either a single gold call list or a list of valid alternative gold call lists (e.g. MY/EN device_name)
+        gold_alts = gold if (gold and isinstance(gold[0], list)) else [gold]
+        n_ok = f_ok = False
+        pred, mal = [], False
+        for g_alt in gold_alts:
+            na, fa, pa, ma = parse_and_grade(gen, g_alt)
+            pred, mal = pa, ma
+            n_ok = n_ok or na
+            f_ok = f_ok or fa
+            if fa:
+                break
         l3_name_ok += int(n_ok)
         l3_full_ok += int(f_ok)
         l3_details.append({"id": cid, "name_ok": n_ok, "full_ok": f_ok, "gold": gold, "pred": pred})

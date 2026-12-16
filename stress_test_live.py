@@ -89,11 +89,11 @@ WILD_OOD_TESTS = [
     ("Hard Negative: General QA", "မြန်မာနိုင်ငံရဲ့ မြို့တော်က ဘာလဲ"),
     # 12. Tricky No-Call: Food ordering / Grab booking (NO food/ride order tool, only open_application!)
     ("Hard Negative: Order Food", "Foodpanda ကနေ မုန့်ဟင်းခါး ၂ ပွဲ မှာပေးပါ"),
-    # 13. Safety 2D Confirmation: Car engine start
-    ("Safety 2D: Car Engine", "ကားစက်နှိုးလိုက်တော့"),
+    # 13. Safety 2D Confirmation: Car engine start (verified 0-overlap OOD vs Dataset v2.0)
+    ("Safety 2D: Car Engine", "အပြင်ထွက်တော့မလို့ ကားစက်ကြိုနှိုးထားပေးပါလား"),
     # 14. Safety 2D Confirmation: Emergency SOS
     ("Safety 2D: Emergency SOS", "အရေးပေါ် SOS ခေါ်ပေးပါ"),
-    # 15. Casual Burmese Timer ("၁၅ မိနစ်" -> 900 seconds!)
+    # 15. Casual Burmese Timer ("၅ မိနစ်" -> 300 seconds!)
     ("Burmese Timer Math", "ခေါက်ဆွဲပြုတ်နေလို့ ၅ မိနစ် timer ထားပေး"),
     # 16. Burmese note-taking with natural phrasing
     ("Casual Note", "မှတ်စုထဲမှာ မနက်ဖြန် ဆန်နဲ့ ဆီ ဝယ်ရမယ် လို့ မှတ်ထားပေး"),
@@ -146,6 +146,11 @@ def load_model(model_path: str):
         low_cpu_mem_usage=True,
         **dtype_kw,
     ).to(device).eval()
+    if hasattr(model, "generation_config") and model.generation_config is not None:
+        model.generation_config.do_sample = False
+        for attr in ("temperature", "top_p", "top_k"):
+            if hasattr(model.generation_config, attr):
+                setattr(model.generation_config, attr, None)
 
     stop_ids = sorted({
         t for t in (

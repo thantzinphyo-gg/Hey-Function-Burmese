@@ -198,6 +198,7 @@ def apply_tool_aliasing(
     new_tools = copy.deepcopy(sample_tools)
     new_msgs = copy.deepcopy(msgs)
 
+    orig_names_set = {t["function"]["name"] for t in new_tools}
     used_names = set()
     name_map: Dict[str, str] = {}
     param_maps: Dict[str, Dict[str, str]] = {}
@@ -207,12 +208,12 @@ def apply_tool_aliasing(
         orig_name = fn["name"]
         parts = orig_name.split("_", 1)
         tail = parts[1] if len(parts) > 1 else orig_name
-        # Pick a fresh verb prefix different from the original verb
+        # Pick a fresh verb prefix different from the original verb (guaranteed collision-free)
         cand_verbs = [v for v in ALIAS_VERB_PREFIXES if v != parts[0]]
         verb = rng.choice(cand_verbs)
         alias = f"{verb}_{tail}"
-        if alias in used_names or alias == orig_name:
-            alias = f"{verb}_{tail}_{rng.randint(2, 99)}"
+        while alias in used_names or alias in orig_names_set:
+            alias = f"{rng.choice(cand_verbs)}_{tail}_{rng.randint(2, 999)}"
         used_names.add(alias)
         name_map[orig_name] = alias
         fn["name"] = alias
@@ -256,12 +257,32 @@ def apply_tool_aliasing(
     return new_tools, new_msgs
 
 
-def perturb_user_prompt(text: str, rng: Any) -> str:
-    """Lightly perturbs a single-turn user prompt (strips quotes/polite wrappers/punct)
-    while keeping all semantic slots intact.
+def perturb_user_prompt(
+    text: str,
+    rng: Any,
+    protected_values: Optional[List[str]] = None,
+) -> str:
+    """Lightly perturbs a single-turn user prompt (strips outer quotes/polite wrappers/trailing punct)
+    while strictly protecting all verbatim gold string argument spans so no gold slot is ever corrupted.
     """
+    verbatim = sorted(
+        {v for v in (protected_values or []) if isinstance(v, str) and len(v) >= 2 and v in text},
+        key=len,
+        reverse=True,
+    )
+    # Mask verbatim gold argument spans with unique placeholders before any text stripping
+    placeholders: List[Tuple[str, str]] = []
     s = text
+    for idx, val in enumerate(verbatim):
+        if val in s:
+            token = f"__FGPROTECT{idx}__"
+            s = s.replace(val, token)
+            placeholders.append((token, val))
+
     if rng.random() < 0.7:
+        # Remove quotes wrapping protected slots or plain spans without breaking English contractions (e.g. I'm)
+        s = re.sub(r"(?<![A-Za-z])'(__FGPROTECT\d+__)'", r"\1", s)
+        s = re.sub(r'"(__FGPROTECT\d+__)"', r"\1", s)
         s = _PERTURB_SINGLE_Q_RE.sub(r"\1", s)
         s = _PERTURB_DOUBLE_Q_RE.sub(r"\1", s)
     if rng.random() < 0.7:
@@ -270,8 +291,19 @@ def perturb_user_prompt(text: str, rng: Any) -> str:
         s = _PERTURB_EN_POLITE_RE.sub("", s)
     if rng.random() < 0.7:
         s = re.sub(r"[။၊\.\?!]+$", "", s.strip())
+
+    # Restore protected gold argument spans in reverse order (handles nested substrings cleanly)
+    for token, val in reversed(placeholders):
+        s = s.replace(token, val)
+
     s = re.sub(r"\s+", " ", s).strip()
-    return s if len(s) >= 4 else text
+    if len(s) < 4:
+        return text
+    # Hard invariant: never return a perturbation that dropped or altered any verbatim gold argument
+    for val in verbatim:
+        if val not in s:
+            return text
+    return s
 
 
 def estimate_row_lengths(messages_list: List[List[Dict[str, Any]]]) -> List[int]:
@@ -339,11 +371,29 @@ class FunctionGemmaDataset(torch.utils.data.Dataset):
         self.end_turn_ids = tokenizer.encode("<end_of_turn>", add_special_tokens=False)
         self.resp_start_ids = tokenizer.encode("<start_function_response>", add_special_tokens=False)
         self.resp_end_ids = tokenizer.encode("<end_function_response>", add_special_tokens=False)
+        self._worker_rng: Optional[random.Random] = None
+        self._worker_pid: Optional[int] = None
+
+    def _get_train_rng(self) -> random.Random:
+        """Per-process/per-worker independent RNG (prevents identical random draws across Linux fork workers)."""
+        pid = os.getpid()
+        if self._worker_rng is None or self._worker_pid != pid:
+            wi = torch.utils.data.get_worker_info()
+            base_seed = wi.seed if wi is not None else (torch.initial_seed() ^ (pid << 16))
+            self._worker_rng = random.Random(base_seed)
+            self._worker_pid = pid
+        return self._worker_rng
 
     def __len__(self) -> int:
         return len(self.messages_list)
 
-    def _select_candidate_tools(self, msgs: List[Dict[str, Any]], idx: int) -> List[Dict[str, Any]]:
+    def _select_candidate_tools(
+        self,
+        msgs: List[Dict[str, Any]],
+        idx: int,
+        rng_override: Optional[random.Random] = None,
+        max_distractors_override: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
         called_set = set()
         called_ordered = []
         for m in msgs:
@@ -359,7 +409,7 @@ class FunctionGemmaDataset(torch.utils.data.Dataset):
                         called_set.add(name)
                         called_ordered.append(name)
 
-        rng = random.Random(self.seed + idx) if self.is_eval else random
+        rng = random.Random(self.seed + idx) if self.is_eval else (rng_override or self._get_train_rng())
         pool = [n for n in self.all_tool_names if n not in called_set]
         if not pool:
             distractor_names: List[str] = []
@@ -367,8 +417,11 @@ class FunctionGemmaDataset(torch.utils.data.Dataset):
             k = min(self.num_distractors, len(pool))
             distractor_names = rng.sample(pool, k)
         else:
+            hi_cap = max_distractors_override if max_distractors_override is not None else self.max_distractors
             lo = min(len(pool), max(2, self.num_distractors - 2))
-            hi_target = self.max_distractors if self.max_distractors > 0 else (self.num_distractors + 2)
+            if max_distractors_override is not None:
+                lo = min(lo, max(1, max_distractors_override))
+            hi_target = hi_cap if hi_cap > 0 else (self.num_distractors + 2)
             hi = min(len(pool), max(lo, hi_target))
             k = rng.randint(lo, hi)
 
@@ -394,15 +447,28 @@ class FunctionGemmaDataset(torch.utils.data.Dataset):
         return [self.tools_by_name[n] for n in selected_names]
 
     def __getitem__(self, idx: int) -> Dict[str, List[int]]:
-        msgs = self.messages_list[idx]
-        sample_tools = self._select_candidate_tools(msgs, idx)
+        base_msgs = self.messages_list[idx]
+        train_rng = None if self.is_eval else self._get_train_rng()
+        sample_tools = self._select_candidate_tools(base_msgs, idx, rng_override=train_rng)
+        msgs = base_msgs
 
+        did_perturb = False
+        did_alias = False
         if not self.is_eval:
-            if self.perturb_prob > 0.0 and len(msgs) == 3 and random.random() < self.perturb_prob:
+            assert train_rng is not None
+            if self.perturb_prob > 0.0 and len(msgs) == 3 and train_rng.random() < self.perturb_prob:
                 msgs = copy.deepcopy(msgs)
-                msgs[1]["content"] = perturb_user_prompt(msgs[1]["content"], random)
-            if self.tool_alias_prob > 0.0 and random.random() < self.tool_alias_prob:
-                sample_tools, msgs = apply_tool_aliasing(sample_tools, msgs, random)
+                gold_str_vals = [
+                    v
+                    for tc in (msgs[2].get("tool_calls") or [])
+                    for v in (tc.get("function", {}).get("arguments") or {}).values()
+                    if isinstance(v, str)
+                ]
+                msgs[1]["content"] = perturb_user_prompt(msgs[1]["content"], train_rng, protected_values=gold_str_vals)
+                did_perturb = True
+            if self.tool_alias_prob > 0.0 and train_rng.random() < self.tool_alias_prob:
+                sample_tools, msgs = apply_tool_aliasing(sample_tools, msgs, train_rng)
+                did_alias = True
 
         text = self.tokenizer.apply_chat_template(
             msgs,
@@ -416,6 +482,30 @@ class FunctionGemmaDataset(torch.utils.data.Dataset):
             max_length=self.max_seq_length,
             add_special_tokens=False,
         )["input_ids"]
+
+        # Truncation guard: if a long multi-turn row drew wide distractors and hit max_seq_length,
+        # re-sample with compact distractors so the final assistant turn is NEVER silently chopped off.
+        if (not self.is_eval) and len(input_ids) >= self.max_seq_length and self.max_distractors > self.num_distractors:
+            compact_tools = self._select_candidate_tools(
+                base_msgs, idx, rng_override=train_rng, max_distractors_override=min(4, self.num_distractors)
+            )
+            msgs_retry = copy.deepcopy(base_msgs) if did_perturb else base_msgs
+            if did_perturb:
+                msgs_retry[1]["content"] = msgs[1]["content"]
+            if did_alias:
+                compact_tools, msgs_retry = apply_tool_aliasing(compact_tools, msgs_retry, train_rng)
+            text = self.tokenizer.apply_chat_template(
+                msgs_retry,
+                tools=compact_tools,
+                tokenize=False,
+                add_generation_prompt=False,
+            )
+            input_ids = self.tokenizer(
+                text,
+                truncation=True,
+                max_length=self.max_seq_length,
+                add_special_tokens=False,
+            )["input_ids"]
 
         labels = build_multiturn_labels(
             input_ids=input_ids,
@@ -860,7 +950,7 @@ def load_dataset_split(
 # ==============================================================================
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Fine-tune FunctionGemma on Hey-Function-Burmese (97,255 rows, DDP/Kaggle 2x T4 ready)")
+    parser = argparse.ArgumentParser(description="Fine-tune FunctionGemma on Hey-Function-Burmese (100,705 rows, DDP/Kaggle 2x T4 ready)")
     parser.add_argument("--model_id", type=str, default="google/functiongemma-270m-it")
     parser.add_argument("--dataset_repo", type=str, default="thantzinphyo/Hey-Function-Burmese")
     parser.add_argument("--train_path", type=str, default=None, help="Path to train.parquet (or .jsonl.gz)")
