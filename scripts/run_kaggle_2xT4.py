@@ -24,10 +24,12 @@ import sys
 import json
 import shutil
 import subprocess
+import urllib.request
 import pyarrow.parquet as pq
 
 # ==================== CONFIG ====================
 DATASET_REPO = "thantzinphyo/Hey-Function-Burmese"
+GITHUB_RAW_BASE = "https://raw.githubusercontent.com/thantzinphyo-gg/Hey-Function-Burmese/main"
 BASE_MODEL = "google/functiongemma-270m-it"
 TARGET_MODEL_REPO = "thantzinphyo/Hey-Function-270M"
 OUTPUT_DIR = "./functiongemma-270m-v2"
@@ -85,17 +87,9 @@ def main():
         who = HfApi(token=token).whoami()
         print(f"  [OK] HF auto-upload auth verified (user={who.get('name')}) -> {TARGET_MODEL_REPO}", flush=True)
 
-    # STEP 2: Download Dataset v2, v1.2 Scripts & Pre-cache Base Model (DDP Race-Free)
+    # STEP 2: Download Dataset v2 (HF), Scripts (GitHub) & Pre-cache Base Model
     print("\n=== [STEP 2/6] Downloading Dataset v2, Scripts & Caching Base Model ===", flush=True)
-    files_to_fetch = [
-        "train.parquet",
-        "eval.parquet",
-        "train.py",
-        "evaluate.py",
-        "torture_test_xray.py",
-        "stress_test_live.py",
-    ]
-    for fn in files_to_fetch:
+    for fn in ("train.parquet", "eval.parquet"):
         local_p = hf_hub_download(
             repo_id=DATASET_REPO,
             filename=fn,
@@ -104,6 +98,17 @@ def main():
             token=token,
         )
         print(f"  [OK] {fn} ({os.path.getsize(local_p):,} bytes)")
+
+    code_files = [
+        ("train.py", "train.py"),
+        ("evaluate.py", "evaluate.py"),
+        ("scripts/torture_test_xray.py", "torture_test_xray.py"),
+        ("scripts/stress_test_live.py", "stress_test_live.py"),
+    ]
+    for remote_path, local_name in code_files:
+        url = f"{GITHUB_RAW_BASE}/{remote_path}"
+        urllib.request.urlretrieve(url, local_name)
+        print(f"  [OK] {local_name} ({os.path.getsize(local_name):,} bytes from GitHub)")
 
     # Extract standalone 400-row Wild/Phonetic/Unquoted/2D eval slice (eval.parquet[10000:])
     ev_tbl = pq.read_table("./eval.parquet")

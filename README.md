@@ -30,9 +30,9 @@ Hey-Function-Burmese/
 
 ---
 
-## Evaluation Results
+## Evaluation Results (v1.0 Baseline)
 
-The numbers below are self-evaluated test results measured on our own dataset (`do_sample=False`), not official external benchmark scores. Full v1.0 JSON logs are included in [`benchmarks/`](./benchmarks).
+The numbers below are self-evaluated test results for v1.0 measured on our own 10,000-row validation set (`do_sample=False`), not official external benchmark scores. Full v1.0 JSON logs are included in [`benchmarks/`](./benchmarks). (v2 results will be added once training finishes.)
 
 ### Overall Summary
 
