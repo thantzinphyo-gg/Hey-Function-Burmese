@@ -4,7 +4,7 @@
 
 [Model (Hey-Function-270M)](https://huggingface.co/thantzinphyo/Hey-Function-270M) · [Dataset (Hey-Function-Burmese)](https://huggingface.co/datasets/thantzinphyo/Hey-Function-Burmese) · [Base Model (FunctionGemma-270M)](https://huggingface.co/google/functiongemma-270m-it)
 
-Open-source training, verification, and benchmarking suite for **Hey-Function-270M** — a 270M-parameter on-device function-calling model fine-tuned on 97,255 Burmese (Unicode), English, and Burmese–English code-switching examples across 96 real-world tools.
+Open-source training, verification, and benchmarking suite for Hey-Function-270M — a 270M-parameter on-device function-calling model fine-tuned on 97,255 Burmese (Unicode), English, and Burmese–English code-switching examples across 96 real-world tools.
 
 ---
 
@@ -64,6 +64,12 @@ Evaluated with greedy decoding (`do_sample=False`) using `evaluate.py` (v1.0 tur
 | Multi-turn 2D (safety cancel) | 82 / 82 | Turn-1 Guard 98.78%, Turn-2 Clean Abort 100.00% |
 
 Additional 10K metrics: Arg Key F1 `99.94%`, Arg Value Accuracy `99.54%`, Malformed Call Rate `0.00%` (1/11,305), speed `212.2 tok/s` (`144.0 ms/probe` on 2x Tesla T4).
+
+### Evaluation Scope & Reproducibility
+
+The 99.19% full-validation score measures in-distribution (ID) generalization on 10,000 held-out conversations (11,305 probes, zero full-conversation overlap with training) drawn from the same structured phrasing distribution. To transparently evaluate real-world robustness beyond the training distribution, we also report an independent out-of-distribution (OOD) Wild Burmese stress test (72.2%, 13/18) covering rough slang, STT tone-mark typos, and Burmese phonetic app names.
+
+For complete reproducibility and independent verification, the dataset, training pipeline, evaluation harness, and raw JSON benchmark reports are publicly available.
 
 ---
 
@@ -146,18 +152,18 @@ python stress_test_live.py --model_path thantzinphyo/Hey-Function-270M --interac
 
 ## Known Limitations & Safety
 
-- **Calendar Arithmetic:** Multi-week relative weekday expressions (e.g., "next Tuesday") show ~3.8% off-by-one-day error despite 100.00% tool-name accuracy; validate dates client-side.
-- **Wild Slang, Typos & Phonetic App Names:** On a separate 18-prompt wild Burmese OOD stress test (rough slang, missing tone marks like `ပိုပေး`, Burmese phonetic app names like `တယ်လီဂရမ်`), accuracy is 13/18 (72.2%, 8 tools) and 12/18 (66.7%, 30 tools). Normalize STT app names to Latin script and scope active tools to 5–15 per request.
-- **Function Router Only:** Designed strictly for tool routing; route open-domain Burmese QA to a general chat model.
-- **App-Level Confirmation:** Always enforce deterministic client UI confirmation before executing critical vehicle controls, emergency SOS, payments, or destructive actions.
+- Calendar Arithmetic: Multi-week relative weekday expressions (e.g., "next Tuesday") show ~3.8% off-by-one-day error despite 100.00% tool-name accuracy; validate dates client-side.
+- Wild Slang, Typos & Phonetic App Names: On a separate 18-prompt wild Burmese OOD stress test (rough slang, missing tone marks like `ပိုပေး`, Burmese phonetic app names like `တယ်လီဂရမ်`), accuracy is 13/18 (72.2%, 8 tools) and 12/18 (66.7%, 30 tools). Normalize STT app names to Latin script and scope active tools to 5–15 per request.
+- Function Router Only: Designed strictly for tool routing; route open-domain Burmese QA to a general chat model.
+- App-Level Confirmation: Always enforce deterministic client UI confirmation before executing critical vehicle controls, emergency SOS, payments, or destructive actions.
 
 ---
 
 ## License
 
-- **Codebase:** [Apache 2.0 License](./LICENSE)
-- **Dataset (`Hey-Function-Burmese`):** CC-BY-4.0
-- **Model (`Hey-Function-270M`):** [Gemma Terms of Use](https://ai.google.dev/gemma/terms)
+- Codebase: [Apache 2.0 License](./LICENSE)
+- Dataset (`Hey-Function-Burmese`): CC-BY-4.0
+- Model (`Hey-Function-270M`): [Gemma Terms of Use](https://ai.google.dev/gemma/terms)
 
 ## Citation
 
