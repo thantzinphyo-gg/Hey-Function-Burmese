@@ -152,16 +152,16 @@ python stress_test_live.py --model_path thantzinphyo/Hey-Function-270M --interac
 
 ## Known Limitations & Safety
 
-- Calendar Arithmetic: Multi-week relative weekday expressions (e.g., "next Tuesday") show ~3.8% off-by-one-day error despite 100.00% tool-name accuracy; validate dates client-side.
-- Wild Slang, Typos & Phonetic App Names: On a separate 18-prompt wild Burmese OOD stress test (rough slang, missing tone marks like `ပိုပေး`, Burmese phonetic app names like `တယ်လီဂရမ်`), accuracy is 13/18 (72.2%, 8 tools) and 12/18 (66.7%, 30 tools). Normalize STT app names to Latin script and scope active tools to 5–15 per request.
-- Function Router Only: Designed strictly for tool routing; route open-domain Burmese QA to a general chat model.
-- App-Level Confirmation: Always enforce deterministic client UI confirmation before executing critical vehicle controls, emergency SOS, payments, or destructive actions.
+- **Calendar Arithmetic:** Multi-week relative weekday expressions (e.g., "next Tuesday") show ~3.8% off-by-one-day error despite 100.00% tool-name accuracy; validate dates client-side.
+- **Wild Slang, Typos & Phonetic App Names:** On a separate 18-prompt wild Burmese OOD stress test (rough slang, missing tone marks like `ပိုပေး`, Burmese phonetic app names like `တယ်လီဂရမ်`), accuracy is 13/18 (72.2%, 8 tools) and 12/18 (66.7%, 30 tools). Normalize STT app names to Latin script and scope active tools to 5–15 per request.
+- **Function Router Only:** Designed strictly for tool routing; route open-domain Burmese QA to a general chat model.
+- **App-Level Confirmation:** Always enforce deterministic client UI confirmation before executing critical vehicle controls, emergency SOS, payments, or destructive actions.
 
 ---
 
 ## License
 
-- Codebase: [Apache 2.0 License](./LICENSE)
+- **Codebase:** [Apache 2.0 License](./LICENSE)
 - Dataset (`Hey-Function-Burmese`): CC-BY-4.0
 - Model (`Hey-Function-270M`): [Gemma Terms of Use](https://ai.google.dev/gemma/terms)
 
