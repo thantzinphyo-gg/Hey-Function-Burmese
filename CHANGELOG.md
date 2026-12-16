@@ -12,15 +12,15 @@ Major robustness expansion guided by the 5-Layer X-Ray Torture Test (`torture_te
   - **Wild Burmese Slang & STT Tone-Drop Typos (`1,200` rows):** Rough colloquial imperatives (`...လိုက်စမ်း`, `...လိုက်တော့`) and realistic STT tone-mark drops (`ပိုပေး`, `ဖွင်ပေး`, `နှိုစက်`, `ဖျတ်ပေး`), including casual parallel calls.
   - **Unquoted Multi-Clause Speech (`650` rows):** Zero-quote chat messages, SMS, reminders, calendar events, notes, to-dos, and translations.
   - **Casual Imperative 2D Safety Guards (`310` rows) & Slang Hard Negatives (`90` rows):** Safety confirm/cancel dialogs triggered by blunt slang imperatives (`ကားစက်နှိုးလိုက်တော့`, `ကားတံခါးဖွင်လိုက်စမ်း`) plus casual out-of-scope refusals.
-- Language distribution is now Burmese-first and balanced: `my = 34,563` (34.3%), `en = 33,118` (32.9%), `code_switch = 33,024` (32.8%).
+- Language distribution is now Burmese-first and balanced: `my = 34,545` (34.3%), `en = 33,118` (32.9%), `code_switch = 33,042` (32.8%).
 
 ### `train.py` v1.2 (Opt-In Generalization & Robustness Flags)
 - **`--tool_alias_prob`:** Consistently aliases ALL candidate tool names (and optionally parameter keys) across declarations, `tool_calls`, and `role: "tool"` turns during training so the model reads unseen schemas dynamically instead of memorizing 96 tool prefixes.
 - **`--hard_neg_prob` & `--max_distractors`:** Injects confusable-pair rival tools (`CONFUSABLE_TOOL_GROUPS`) and trains across wider candidate pools (e.g. `4..15` distractors).
 - **`--perturb_prob`:** On-the-fly single-turn quote/polite/punctuation stripping for unquoted & blunt command robustness.
 - **`--save_epoch_snapshots_dir`:** Saves lightweight weights+tokenizer epoch snapshots (~1 GB, 0 extra VRAM) via `EpochSnapshotCallback` for post-training Epoch-1 vs Epoch-2 OOD comparison.
-- Expanded `tests/test_pipeline.py` to 11 automated unit & regression tests (all 11 PASS).
-- Added `torture_test_xray.py` (5-layer GPU/CPU X-Ray torture suite) and `run_kaggle_v2_2xT4.py` (end-to-end Kaggle 2x T4 v2 training + Epoch-1 vs Epoch-2 showdown runner).
+- Expanded `tests/test_pipeline.py` to 15 automated unit & regression tests (gold-arg safe perturbation, collision-free aliasing, per-worker RNG, email-safe X-Ray mutation, 0/18 OOD leak guard — all 15 PASS).
+- Organized helper & Kaggle runners cleanly under `scripts/` (`scripts/verify_dataset.py`, `scripts/torture_test_xray.py`, `scripts/stress_test_live.py`, `scripts/run_kaggle_v2_2xT4.py`) and removed legacy v1 runners.
 
 ---
 
