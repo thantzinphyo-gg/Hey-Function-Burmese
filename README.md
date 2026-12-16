@@ -29,22 +29,22 @@ Hey-Function-Burmese/
 
 ---
 
-## Benchmark Results
+## Evaluation Results
 
-Evaluated with greedy decoding (`do_sample=False`) using `evaluate.py` (v1.0 turn-level benchmark; Full Exact Match uses semantic whitespace normalization and `1e-4` float tolerance, with strict integer/float type checks and case-sensitive strings — pass `--strict_strings` for byte-exact whitespace and `--e2e_multiturn` for live chained Turn-1 -> Turn-2 rollout). Full v1.0 JSON reports are in [`benchmarks/`](./benchmarks).
+The numbers below are self-evaluated test results measured on our own dataset (`do_sample=False`), not official external benchmark scores. Full v1.0 JSON logs are included in [`benchmarks/`](./benchmarks).
 
 ### Overall Summary
 
-| Suite | Probes | Overall Pass | Tool Name | Full Exact | No-Call Abstain | False Positive |
+| Test Set | Probes | Overall Pass | Tool Name | Full Exact | No-Call Abstain | False Positive |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Base Model (`functiongemma-270m-it`, 1K) | 1,132 | 38.87% | 44.68% | 28.32% | 82.35% | 17.19% |
 | Hey-Function-270M (1K, 5 distractors) | 1,132 | 99.47% | 99.56% | 99.34% | 100.00% | 0.00% |
 | Hey-Function-270M (Full 10K, 5 distractors) | 11,305 | 99.19% | 99.74% | 99.10% | 99.54% | 0.46% |
-| Hey-Function-270M (1K, 15 distractors OOD) | 1,132 | 99.47% | 99.67% | 99.34% | 100.00% | 0.00% |
+| Hey-Function-270M (1K, 15 distractors) | 1,132 | 99.47% | 99.67% | 99.34% | 100.00% | 0.00% |
 
 ### Breakdown by Language
 
-| Language | Base (1K) | Fine-Tuned (1K) | Full 10K (11,305 probes) | 15-Distractor OOD (1K) |
+| Language | Base (1K) | Fine-Tuned (1K) | Full 10K (11,305 probes) | 15-Distractor (1K) |
 | :--- | :---: | :---: | :---: | :---: |
 | English (`en`) | 53.09% | 99.23% | 98.63% | 98.97% |
 | Burmese (`my`) | 21.39% | 99.13% | 99.10% | 99.42% |
@@ -63,11 +63,9 @@ Evaluated with greedy decoding (`do_sample=False`) using `evaluate.py` (v1.0 tur
 | Multi-turn 2D (safety confirm) | 79 / 79 | Turn-1 Guard 94.94% (FP 5.06%), Turn-2 Full 100.00% |
 | Multi-turn 2D (safety cancel) | 82 / 82 | Turn-1 Guard 98.78%, Turn-2 Clean Abort 100.00% |
 
-Additional 10K metrics: Arg Key F1 `99.94%`, Arg Value Accuracy `99.54%`, Malformed Call Rate `0.00%` (1/11,305), speed `212.2 tok/s` (`144.0 ms/probe` on 2x Tesla T4).
-
 ### Evaluation Notes & Reproducibility
 
-The 99.19% score was tested on 10,000 separate conversations that were never used during training, using the same clean and polite phrasing style as the dataset (see Known Limitations & Safety below for casual slang and typo test results).
+The 99.19% score is a self-tested result on 10,000 separate conversations that were never used during training, using the same clean and polite phrasing style as the dataset (see Known Limitations & Safety below for casual slang and typo test results).
 
 The full dataset, training code, evaluation scripts, and raw JSON test reports are publicly available so anyone can verify or reproduce these results.
 
@@ -91,7 +89,7 @@ python verify_dataset.py --template ./chat_template.jinja
 ### 3. Train (Single GPU or 2x Tesla T4 DDP)
 
 ```bash
-# 2x T4 DDP (Global Batch Size = 32, ~4h 43m, Peak VRAM 12.79 GB / 14.56 GB)
+# 2x T4 DDP (Global Batch Size = 32)
 torchrun --nproc_per_node=2 train.py \
   --model_id google/functiongemma-270m-it \
   --train_path ./train.parquet \
