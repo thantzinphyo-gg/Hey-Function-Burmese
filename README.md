@@ -14,7 +14,7 @@ Open-source training, verification, and benchmarking suite for **Hey-Function-27
 Hey-Function-Burmese/
 ├── train.py                                      # Single-GPU & 2x T4 DDP multi-turn fine-tuning pipeline (v1.1)
 ├── evaluate.py                                   # 13-stage, 3-language, 2-GPU benchmark + --e2e_multiturn (v1.1)
-├── verify_dataset.py                             # Dataset integrity, zero-null, duplicate & template verifier
+├── verify_dataset.py                             # Dataset integrity, zero-null, duplicate, v1.1 semantic & template verifier
 ├── run_kaggle_2xT4.py                            # End-to-end Kaggle 2x T4 train + benchmark runner
 ├── stress_test_live.py                           # Local CPU / GPU real-world OOD Burmese stress tester
 ├── tests/
@@ -78,7 +78,8 @@ pip install -r requirements.txt
 ### 2. Verify Dataset Integrity
 
 ```bash
-python verify_dataset.py --train train.parquet --eval eval.parquet
+# Place train.parquet and eval.parquet alongside verify_dataset.py
+python verify_dataset.py --template ./chat_template.jinja
 ```
 
 ### 3. Train (Single GPU or 2x Tesla T4 DDP)

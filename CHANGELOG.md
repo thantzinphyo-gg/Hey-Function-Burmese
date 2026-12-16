@@ -19,6 +19,15 @@ Defensive hardening of `train.py` and stricter grounding + true End-to-End multi
 - **Optional True End-to-End Multi-Turn Rollout (`--e2e_multiturn`):** Added `--e2e_multiturn` mode that chains the model's actual Turn-1 output into Turn-2 history (and fails Turn-2 automatically if Turn-1 fails) plus joint `MULTI-TURN CONVERSATION PASS` reporting.
 - **Preserved Turn-1 Temptation Trap:** Kept `select_eval_tools(full_msgs, ...)` intact so Turn-1 clarification and safety-confirmation probes retain the target tool in candidate declarations.
 
+### Dataset v1.1 (`Hey-Function-Burmese` — 97,255 rows, 96 tools, zero schema changes)
+- **Reminder vs. Calendar Disambiguation (1,294 rows):** Relabeled non-calendar `"reminder"` / `"သတိပေးချက်"` calls from `create_calendar_event` to `create_reminder` (1,150 train + 144 eval), preserving explicit `"calendar reminder"` / `"ပြက္ခဒိန်"` rows on `create_calendar_event`.
+- **Absolute Brightness Phrasing (198 rows):** Clarified Burmese `set_brightness_level(level=X)` prompts from ambiguous relative wording (`"X% လျှော့ပေး"`) to explicit target wording (`"X% အထိ လျှော့ပေး"` for `<=40%`, `"X% ထားပေး"` for `>40%`; 183 train + 15 eval).
+- **Dictation Delete-Word Wording (67 rows):** Updated `"နောက်ဆုံးစာလုံး"` to `"နောက်ဆုံးစကားလုံး"` on `edit_dictated_text(action="delete_last_word")` rows (59 train + 8 eval).
+- **Stopwatch Restart Parallel Calls (20 rows):** Upgraded `"စတော့ဝပ်ချ် ပြန်စ..."` rows from single `stop_stopwatch` to parallel `[stop_stopwatch, start_stopwatch]` (20 train; total calls `114,519 -> 114,539`, parallel rows `21,765 -> 21,785`).
+- **Safety Confirmation Verb Alignment (29 rows):** Aligned Burmese Turn-2 confirmation verbs (`"ဖျက်လိုက်ပါ"`, `"ရှင်းလိုက်ပါ"`, `"နှိုးလိုက်ပါ"`, `"ခေါ်လိုက်ပါ"`) to Turn-1 actions on delete/clear, car engine start, and emergency call confirmations (27 train + 2 eval).
+- **Language Register Cleanup (1,947 rows):** Relabeled pure Burmese prompts containing only ASCII email addresses or >=95% Myanmar script from `code_switch` to `my` (1,784 train + 163 eval; final split `en=33,118`, `code_switch=32,500`, `my=31,637`).
+- **`verify_dataset.py`:** Aligned `classify_register()` with the v1.1 rule and added automated v1.1 semantic regression assertions (`0` errors across all 97,255 rows, `11,305/11,305` `evaluate.py --self_test` PASS).
+
 ### Tests
 - Added `tests/test_pipeline.py` (7 automated unit & regression tests covering tiny-toolset clamping, unknown-tool guards, multi-block loss masking, `chunked_cross_entropy` numerical equivalence, strict per-tool grounding positive/negative cases, and E2E Turn-1->Turn-2 failure propagation).
 
