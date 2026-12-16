@@ -20,8 +20,11 @@ import pyarrow.parquet as pq
 from collections import Counter
 from transformers import AutoTokenizer, AutoModelForCausalLM, __version__ as tf_ver
 
-DATA_DIR = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, DATA_DIR)
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.dirname(_SCRIPT_DIR) if os.path.basename(_SCRIPT_DIR) == "scripts" else _SCRIPT_DIR
+for _p in (DATA_DIR, _SCRIPT_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 import evaluate as ev_mod
 
 Q_RE = re.compile(r'(?<![A-Za-z])\'[^\']+\'|"[^"]+"')

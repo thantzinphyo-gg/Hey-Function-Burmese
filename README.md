@@ -4,7 +4,7 @@
 
 [Model (Hey-Function-270M)](https://huggingface.co/thantzinphyo/Hey-Function-270M) · [Dataset (Hey-Function-Burmese)](https://huggingface.co/datasets/thantzinphyo/Hey-Function-Burmese) · [Base Model (FunctionGemma-270M)](https://huggingface.co/google/functiongemma-270m-it)
 
-Open-source training, verification, and benchmarking suite for Hey-Function-270M — a 270M-parameter on-device function-calling model fine-tuned on 97,255 Burmese (Unicode), English, and Burmese–English code-switching examples across 96 real-world tools.
+Open-source training, verification, and benchmarking suite for Hey-Function-270M — a 270M-parameter on-device function-calling model fine-tuned on 100,705 Burmese (Unicode), English, and Burmese–English code-switching examples across 96 real-world tools (Dataset v2.0).
 
 ---
 
@@ -12,18 +12,19 @@ Open-source training, verification, and benchmarking suite for Hey-Function-270M
 
 ```text
 Hey-Function-Burmese/
-├── train.py                                      # Single-GPU & 2x T4 DDP multi-turn fine-tuning pipeline (v1.1)
-├── evaluate.py                                   # 13-stage, 3-language, 2-GPU benchmark + --e2e_multiturn (v1.1)
-├── verify_dataset.py                             # Dataset integrity, zero-null, duplicate, v1.1 semantic & template verifier
-├── run_kaggle_2xT4.py                            # End-to-end Kaggle 2x T4 train + benchmark runner
-├── stress_test_live.py                           # Local CPU / GPU real-world OOD Burmese stress tester
+├── train.py                         # Single-GPU & 2x T4 DDP multi-turn fine-tuning pipeline (v1.2)
+├── evaluate.py                      # 13-stage, 3-language, 2-GPU benchmark + --e2e_multiturn (v1.1)
+├── scripts/
+│   ├── verify_dataset.py            # Dataset v2.0 integrity, Draft-7, NFC/Zawgyi & Jinja2 verifier
+│   ├── torture_test_xray.py         # 5-Layer Brutal X-Ray suite (unseen skeletons, traps, zero-shot new tools)
+│   ├── stress_test_live.py          # 18-prompt wild Burmese OOD stress test & interactive CLI
+│   └── run_kaggle_v2_2xT4.py        # End-to-end Kaggle 2x T4 v2 train + Epoch 1 vs 2 showdown runner
 ├── tests/
-│   └── test_pipeline.py                          # Automated unit & regression tests (loss masking, CE, grounding, E2E)
-├── notebooks/
-│   └── Hey_Function_Burmese_Kaggle_2xT4.ipynb    # Interactive Kaggle 2x T4 notebook
-├── benchmarks/                                   # Verified v1.0 JSON evaluation reports (Base, 1K, 10K, 15-Distractor)
+│   └── test_pipeline.py             # 15 automated unit & regression tests
+├── benchmarks/                      # Verified v1.0 JSON evaluation reports (Base, 1K, 10K, 15-Distractor)
 ├── CHANGELOG.md
 ├── requirements.txt
+├── README.md
 └── LICENSE
 ```
 
@@ -82,28 +83,33 @@ pip install -r requirements.txt
 ### 2. Verify Dataset Integrity
 
 ```bash
-# Place train.parquet and eval.parquet alongside verify_dataset.py
-python verify_dataset.py --template ./chat_template.jinja
+# Place train.parquet and eval.parquet in the repository root
+python scripts/verify_dataset.py --template ./chat_template.jinja
 ```
 
 ### 3. Train (Single GPU or 2x Tesla T4 DDP)
 
 ```bash
-# 2x T4 DDP (Global Batch Size = 32)
+# 2x T4 DDP (Global Batch Size = 32, T4-safe VRAM with v1.2 robustness flags)
 torchrun --nproc_per_node=2 train.py \
   --model_id google/functiongemma-270m-it \
   --train_path ./train.parquet \
   --eval_path ./eval.parquet \
-  --output_dir ./functiongemma-270m-burmese \
+  --output_dir ./functiongemma-270m-v2 \
   --epochs 2 \
-  --batch_size 4 \
-  --grad_accum 4 \
+  --batch_size 2 \
+  --grad_accum 8 \
   --eval_batch_size 4 \
   --precision fp16 \
   --learning_rate 2e-5 \
-  --num_distractors 5 \
+  --num_distractors 6 \
+  --max_distractors 15 \
+  --hard_neg_prob 0.40 \
+  --tool_alias_prob 0.20 \
+  --perturb_prob 0.15 \
   --eval_steps 1000 \
   --max_eval_samples 2000 \
+  --save_epoch_snapshots_dir ./epoch_snapshots \
   --resume_from_checkpoint auto
 ```
 
@@ -138,12 +144,13 @@ python evaluate.py \
   --output_dir ./eval_ft_e2e_v1_1
 ```
 
-### 5. Run Unit Tests & Live Burmese Stress Test (CPU or GPU)
+### 5. Run Unit Tests, 5-Layer X-Ray & Live Burmese Stress Test (CPU or GPU)
 
 ```bash
 python tests/test_pipeline.py
-python stress_test_live.py --model_path thantzinphyo/Hey-Function-270M --tool_set hard30
-python stress_test_live.py --model_path thantzinphyo/Hey-Function-270M --interactive
+python scripts/torture_test_xray.py --model_path thantzinphyo/Hey-Function-270M
+python scripts/stress_test_live.py --model_path thantzinphyo/Hey-Function-270M --tool_set hard30
+python scripts/stress_test_live.py --model_path thantzinphyo/Hey-Function-270M --interactive
 ```
 
 ---

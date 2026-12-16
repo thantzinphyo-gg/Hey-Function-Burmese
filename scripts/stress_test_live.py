@@ -22,8 +22,10 @@ import torch
 import pyarrow.parquet as pq
 from transformers import AutoTokenizer, AutoModelForCausalLM, __version__ as tf_ver
 
-DEFAULT_MODEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Hey-Function-270M")
-DEFAULT_EVAL_PARQUET = os.path.join(os.path.dirname(os.path.abspath(__file__)), "eval.parquet")
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+_ROOT_DIR = os.path.dirname(_SCRIPT_DIR) if os.path.basename(_SCRIPT_DIR) == "scripts" else _SCRIPT_DIR
+DEFAULT_MODEL_DIR = os.path.join(_ROOT_DIR, "Hey-Function-270M")
+DEFAULT_EVAL_PARQUET = os.path.join(_ROOT_DIR, "eval.parquet")
 
 # 20 realistic everyday Myanmar mobile/voice-assistant tools loaded simultaneously (real Flutter app setup)
 MOBILE_20_TOOLS = [

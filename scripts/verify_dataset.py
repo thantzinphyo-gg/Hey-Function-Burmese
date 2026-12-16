@@ -12,7 +12,9 @@ import pyarrow.parquet as pq
 import jsonschema
 import jinja2
 
-DATA_DIR = os.path.dirname(os.path.abspath(__file__))
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = os.path.dirname(_SCRIPT_DIR) if os.path.basename(_SCRIPT_DIR) == "scripts" else _SCRIPT_DIR
+DATA_DIR = _REPO_ROOT if os.path.exists(os.path.join(_REPO_ROOT, "train.parquet")) else os.getcwd()
 
 BURMESE_RANGES = [(0x1000, 0x109F), (0xA9E0, 0xA9FF), (0xAA60, 0xAA7F)]
 MY_CHAR_RE = re.compile(r"[\u1000-\u109F\uA9E0-\uA9FF\uAA60-\uAA7F]")

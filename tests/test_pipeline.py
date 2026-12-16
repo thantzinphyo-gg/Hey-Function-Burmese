@@ -13,8 +13,10 @@ import torch
 import torch.nn.functional as F
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if ROOT_DIR not in sys.path:
-    sys.path.insert(0, ROOT_DIR)
+SCRIPTS_DIR = os.path.join(ROOT_DIR, "scripts")
+for _p in (ROOT_DIR, SCRIPTS_DIR):
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.insert(0, _p)
 
 import train as tr
 import evaluate as ev
