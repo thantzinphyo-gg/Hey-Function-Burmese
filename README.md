@@ -67,7 +67,7 @@ Additional 10K metrics: Arg Key F1 `99.94%`, Arg Value Accuracy `99.54%`, Malfor
 
 ### Evaluation Notes & Reproducibility
 
-The 99.19% score was tested on 10,000 separate test conversations that were never used during training, using the same clean and polite phrasing style as the dataset. On a separate real-world test of 18 casual Burmese prompts with slang, spelling typos, and Burmese phonetic app names, the model scored 72.2% (13/18).
+The 99.19% score was tested on 10,000 separate conversations that were never used during training, using the same clean and polite phrasing style as the dataset (see Known Limitations & Safety below for casual slang and typo test results).
 
 The full dataset, training code, evaluation scripts, and raw JSON test reports are publicly available so anyone can verify or reproduce these results.
 
