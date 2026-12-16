@@ -18,7 +18,7 @@ BURMESE_RANGES = [(0x1000, 0x109F), (0xA9E0, 0xA9FF), (0xAA60, 0xAA7F)]
 MY_CHAR_RE = re.compile(r"[\u1000-\u109F\uA9E0-\uA9FF\uAA60-\uAA7F]")
 EN_CHAR_RE = re.compile(r"[A-Za-z]")
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-QUOTED_SPAN_RE = re.compile(r"'[^']*'|\"[^\"]*\"")
+QUOTED_SPAN_RE = re.compile(r'(?<![A-Za-z])\'[^\']+\'|"[^"]+"')
 ZAWGYI_RE = re.compile(r'[\u1064\u1066-\u1069\u106C\u106D\u1070-\u1074\u107C-\u1084\u108A\u108E\u1091-\u1097]')
 CALL_BLOCK_RE = re.compile(r"<start_function_call>call:([a-zA-Z0-9_]+)\{(.*?)\}<end_function_call>", flags=re.DOTALL)
 
@@ -267,16 +267,23 @@ def main():
             # v1.1 semantic integrity regression checks
             all_cnames = [tc["function"]["name"] for m in msgs for tc in (m.get("tool_calls") or [])]
             if "create_calendar_event" in all_cnames and "create_reminder" not in all_cnames:
-                u_noq = QUOTED_SPAN_RE.sub(" ", all_user_text)
+                u_clean = all_user_text
+                for m in msgs:
+                    for tc in (m.get("tool_calls") or []):
+                        if tc["function"]["name"] == "send_email":
+                            for v in tc["function"].get("arguments", {}).values():
+                                if isinstance(v, str) and len(v) >= 4:
+                                    u_clean = u_clean.replace(v, " ")
+                u_noq = QUOTED_SPAN_RE.sub(" ", u_clean)
                 ul = u_noq.lower()
-                if ("သတိပေး" in u_noq or "reminder" in ul or "remind me" in ul):
-                    if (
-                        "calendar" not in ul
-                        and "ပြက္ခဒိန်" not in u_noq
-                        and "ရက်ချိန်" not in u_noq
-                        and not re.search(r"\b(schedule|meeting|event|appointment)\b", ul)
-                    ):
-                        v11_semantic_errors.append((fname, line_no, "non_calendar_reminder_on_calendar"))
+                ul_no_er = re.sub(r"\b(reminder\s+email|email\s+reminder)\b", " ", ul)
+                if ("သတိပေး" in u_noq or "reminder" in ul_no_er or "remind me" in ul_no_er):
+                    if "calendar" not in ul and "ပြက္ခဒိန်" not in u_noq and "ရက်ချိန်း" not in u_noq:
+                        if not (
+                            re.search(r"\b(schedule|book|add|create|set)\s+(a|an|my)\s+(event|meeting|appointment|annual\s+review)\b(?!\s+reminder)", ul_no_er)
+                            and not re.search(r"\b(schedule|set|create|add)\s+(a|an)\s+reminder\b", ul_no_er)
+                        ):
+                            v11_semantic_errors.append((fname, line_no, "non_calendar_reminder_on_calendar"))
             if all_cnames == ["stop_stopwatch"] and re.search(r"\brestart\b|ပြန်စ|အစကနေ", all_user_text, re.I):
                 v11_semantic_errors.append((fname, line_no, "stopwatch_restart_missing_start"))
             if role_seq == ("developer", "user", "assistant", "user", "assistant"):

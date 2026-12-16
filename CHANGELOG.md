@@ -20,7 +20,7 @@ Defensive hardening of `train.py` and stricter grounding + true End-to-End multi
 - **Preserved Turn-1 Temptation Trap:** Kept `select_eval_tools(full_msgs, ...)` intact so Turn-1 clarification and safety-confirmation probes retain the target tool in candidate declarations.
 
 ### Dataset v1.1 (`Hey-Function-Burmese` — 97,255 rows, 96 tools, zero schema changes)
-- **Reminder vs. Calendar Disambiguation (1,294 rows):** Relabeled non-calendar `"reminder"` / `"သတိပေးချက်"` calls from `create_calendar_event` to `create_reminder` (1,150 train + 144 eval), preserving explicit `"calendar reminder"` / `"ပြက္ခဒိန်"` rows on `create_calendar_event`.
+- **Reminder vs. Calendar Disambiguation (1,309 rows):** Relabeled non-calendar `"reminder"` / `"သတိပေးချက်"` calls from `create_calendar_event` to `create_reminder` (1,167 train + 142 eval), preserving explicit `"calendar reminder"` / `"ပြက္ခဒိန်"` and `"reminder email"` rows on `create_calendar_event`.
 - **Absolute Brightness Phrasing (198 rows):** Clarified Burmese `set_brightness_level(level=X)` prompts from ambiguous relative wording (`"X% လျှော့ပေး"`) to explicit target wording (`"X% အထိ လျှော့ပေး"` for `<=40%`, `"X% ထားပေး"` for `>40%`; 183 train + 15 eval).
 - **Dictation Delete-Word Wording (67 rows):** Updated `"နောက်ဆုံးစာလုံး"` to `"နောက်ဆုံးစကားလုံး"` on `edit_dictated_text(action="delete_last_word")` rows (59 train + 8 eval).
 - **Stopwatch Restart Parallel Calls (20 rows):** Upgraded `"စတော့ဝပ်ချ် ပြန်စ..."` rows from single `stop_stopwatch` to parallel `[stop_stopwatch, start_stopwatch]` (20 train; total calls `114,519 -> 114,539`, parallel rows `21,765 -> 21,785`).
