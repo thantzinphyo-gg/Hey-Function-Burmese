@@ -18,7 +18,7 @@ Hey-Function-Burmese/
 │   ├── verify_dataset.py            # Dataset v2.0 integrity, Draft-7, NFC/Zawgyi & Jinja2 verifier
 │   ├── torture_test_xray.py         # 5-Layer Brutal X-Ray suite (unseen skeletons, traps, zero-shot new tools)
 │   ├── stress_test_live.py          # 18-prompt wild Burmese OOD stress test & interactive CLI
-│   └── run_kaggle_v2_2xT4.py        # End-to-end Kaggle 2x T4 v2 train + Epoch 1 vs 2 showdown runner
+│   └── run_kaggle_2xT4.py           # End-to-end Kaggle 2x T4 train + Epoch 1 vs 2 showdown runner
 ├── tests/
 │   └── test_pipeline.py             # 15 automated unit & regression tests
 ├── benchmarks/                      # Verified v1.0 JSON evaluation reports (Base, 1K, 10K, 15-Distractor)

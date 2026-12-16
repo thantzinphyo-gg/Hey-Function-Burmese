@@ -20,7 +20,7 @@ Major robustness expansion guided by the 5-Layer X-Ray Torture Test (`torture_te
 - **`--perturb_prob`:** On-the-fly single-turn quote/polite/punctuation stripping for unquoted & blunt command robustness.
 - **`--save_epoch_snapshots_dir`:** Saves lightweight weights+tokenizer epoch snapshots (~1 GB, 0 extra VRAM) via `EpochSnapshotCallback` for post-training Epoch-1 vs Epoch-2 OOD comparison.
 - Expanded `tests/test_pipeline.py` to 15 automated unit & regression tests (gold-arg safe perturbation, collision-free aliasing, per-worker RNG, email-safe X-Ray mutation, 0/18 OOD leak guard — all 15 PASS).
-- Organized helper & Kaggle runners cleanly under `scripts/` (`scripts/verify_dataset.py`, `scripts/torture_test_xray.py`, `scripts/stress_test_live.py`, `scripts/run_kaggle_v2_2xT4.py`) and removed legacy v1 runners.
+- Organized helper & Kaggle runners cleanly under `scripts/` (`scripts/verify_dataset.py`, `scripts/torture_test_xray.py`, `scripts/stress_test_live.py`, `scripts/run_kaggle_2xT4.py`) and removed legacy v1 runners.
 
 ---
 
