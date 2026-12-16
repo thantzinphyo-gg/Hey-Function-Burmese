@@ -65,11 +65,11 @@ Evaluated with greedy decoding (`do_sample=False`) using `evaluate.py` (v1.0 tur
 
 Additional 10K metrics: Arg Key F1 `99.94%`, Arg Value Accuracy `99.54%`, Malformed Call Rate `0.00%` (1/11,305), speed `212.2 tok/s` (`144.0 ms/probe` on 2x Tesla T4).
 
-### Evaluation Scope & Reproducibility
+### Evaluation Notes & Reproducibility
 
-The 99.19% full-validation score measures in-distribution (ID) generalization on 10,000 held-out conversations (11,305 probes, zero full-conversation overlap with training) drawn from the same structured phrasing distribution. To transparently evaluate real-world robustness beyond the training distribution, we also report an independent out-of-distribution (OOD) Wild Burmese stress test (72.2%, 13/18) covering rough slang, STT tone-mark typos, and Burmese phonetic app names.
+The 99.19% score was tested on 10,000 separate test conversations that were never used during training, using the same clean and polite phrasing style as the dataset. On a separate real-world test of 18 casual Burmese prompts with slang, spelling typos, and Burmese phonetic app names, the model scored 72.2% (13/18).
 
-For complete reproducibility and independent verification, the dataset, training pipeline, evaluation harness, and raw JSON benchmark reports are publicly available.
+The full dataset, training code, evaluation scripts, and raw JSON test reports are publicly available so anyone can verify or reproduce these results.
 
 ---
 
