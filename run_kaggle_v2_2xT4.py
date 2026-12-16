@@ -34,7 +34,7 @@ OUTPUT_DIR = "./functiongemma-270m-v2"
 SNAPSHOT_DIR = "./epoch_snapshots"
 WINNER_DIR = "./winner_v2"
 EPOCHS = 2
-UPLOAD_TO_HF = False  # Set True ONLY if you want auto-upload of winner_v2 to TARGET_MODEL_REPO
+UPLOAD_TO_HF = True   # Auto-uploads Winner + v2 benchmark reports to TARGET_MODEL_REPO when done
 # ================================================
 
 
@@ -81,6 +81,9 @@ def main():
     os.environ["HF_TOKEN"] = token
     os.environ["HF_HUB_DISABLE_XET"] = "1"
     env = os.environ.copy()
+    if UPLOAD_TO_HF:
+        who = HfApi(token=token).whoami()
+        print(f"  [OK] HF auto-upload auth verified (user={who.get('name')}) -> {TARGET_MODEL_REPO}", flush=True)
 
     # STEP 2: Download Dataset v2, v1.2 Scripts & Pre-cache Base Model (DDP Race-Free)
     print("\n=== [STEP 2/6] Downloading Dataset v2, Scripts & Caching Base Model ===", flush=True)
