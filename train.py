@@ -782,7 +782,7 @@ class CleanCausalTrainer(Trainer):
                 loss = chunked_cross_entropy(
                     outputs.logits,
                     labels[:, first_sup:],
-                    chunk_size=256,
+                    chunk_size=128,
                     ignore_index=-100,
                     num_items_in_batch=num_items_in_batch if use_global_norm else None,
                 )
@@ -794,7 +794,7 @@ class CleanCausalTrainer(Trainer):
             loss = chunked_cross_entropy(
                 outputs.logits,
                 labels,
-                chunk_size=256,
+                chunk_size=128,
                 ignore_index=-100,
                 num_items_in_batch=num_items_in_batch if use_global_norm else None,
             )

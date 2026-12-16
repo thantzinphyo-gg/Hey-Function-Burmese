@@ -118,7 +118,7 @@ def main():
     # STEP 3: Train 2 Epochs on 2x T4 DDP with v1.2 Robustness Upgrades
     print("\n=== [STEP 3/6] Training Hey-Function-270M v2 (2 Epochs, v1.2 Robustness) ===", flush=True)
     os.makedirs(SNAPSHOT_DIR, exist_ok=True)
-    grad_accum = 4 if n_gpu >= 2 else 8  # Global Batch Size = 32
+    grad_accum = 8 if n_gpu >= 2 else 16  # bs=2 -> exact Global Batch Size = 32 with ~5.5 GB lower T4 VRAM!
     train_cmd = (
         ["torchrun", "--standalone", f"--nproc_per_node={n_gpu}", "train.py"]
         if n_gpu >= 2 else [sys.executable, "train.py"]
@@ -128,7 +128,7 @@ def main():
         "--eval_path", "./eval.parquet",
         "--output_dir", OUTPUT_DIR,
         "--epochs", str(EPOCHS),
-        "--batch_size", "4",
+        "--batch_size", "2",
         "--grad_accum", str(grad_accum),
         "--eval_batch_size", "4",
         "--precision", "fp16",
