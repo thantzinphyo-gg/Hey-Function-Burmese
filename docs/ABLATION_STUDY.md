@@ -69,6 +69,23 @@ A striking discrepancy emerged between single-sequence (`batch_size=1`) and batc
 
 ---
 
-## 5. On-Device Edge Quantization Pareto Curve (CPU Benchmark)
+## 5. On-Device Edge Quantization Pareto Curve (Real CPU Benchmark)
 
-*Measured on consumer CPU hardware comparing PyTorch `FP32` vs GGUF `Q8_0` vs `Q4_K_M` (model size, peak RAM, TTFT, decode tok/s, and accuracy retention) — populated in the quantization benchmark stage (`scripts/benchmark_gguf_edge.py`).*
+To evaluate true on-device deployment viability without a GPU, we exported `Hey-Function-270M` v2 (`Gemma3ForCausalLM`, `268.10M` parameters) to GGUF (`llama.cpp b13400`) across `F16`, `Q8_0`, and `Q4_K_M`, and benchmarked all three on a consumer **Intel Alder Lake 12-core laptop CPU (8 threads, CPU-only, `-ngl 0`)** via `scripts/benchmark_gguf_edge.py` and `llama-bench`.
+
+### Quantization Pareto Table (Intel Alder Lake CPU · 8 Threads · `batch_size=1`)
+
+| Format | File Size | Single-Slot Active RAM (`-c 2048`) | `llama-bench` `pp512` | `llama-bench` `tg128` | Real Prompt Decode | Held-Out 100 (`5` distr.) | Held-Out 100 (`15` distr.) | Layer-3 Traps (`n=12`) | Wild 18 `hard30` (`30` tools) | Malformed |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **GGUF F16** | 517.7 MiB | 599.1 MiB | 633.0 tok/s | 32.3 tok/s | 25.6 tok/s | 98.00% (`my 100%`) | — | 100% N / 91.7% F | 16/18 (88.9%) | 0.00% |
+| **GGUF Q8_0 (Recommended)** | 278.1 MiB | 359.7 MiB | 602.2 tok/s | 61.1 tok/s (`1.89x`) | 46.9 tok/s | 98.00% (`0.00 pp`, `my 100%`) | 98.00% (`0.00 pp`, `my 100%`) | 100% N / 91.7% F (`0.00 pp`) | 16/18 (88.9%) | 0.00% |
+| **GGUF Q4_K_M** | 241.4 MiB | 335.8 MiB | 605.0 tok/s | 68.7 tok/s (`2.13x`) | 48.5 tok/s | 97.00% (`-1.0 pp`, FP `6.67%`) | — | 91.7% N / 83.3% F (`-8.3 pp`) | 15/18 (83.3%) | 0.00% |
+
+### Two Critical On-Device Engineering Findings
+
+1. **Why `Q8_0` Strictly Dominates `Q4_K_M` on Gemma 3 270M:**
+   Because Gemma 3 uses a massive `262,144`-token vocabulary, its `token_embd` matrix (`[640, 262144] = 167.8M` params) accounts for **62.6% of total model parameters** and is kept at higher precision (`Q8_0`/`Q6_K`) even inside `Q4_K_M` (`90/236` tensors require fallback quantization). Consequently, dropping from `Q8_0` → `Q4_K_M` saves only **36.7 MiB on disk** and **23.9 MiB of active RAM** (`+1.6 tok/s` real decode), while degrading Confusable-Pair Traps by **-8.3 pp** (`100% → 91.7% Name`, `91.7% → 83.3% Full`), raising No-Call False Positives from **`0.00% → 6.67%`**, and introducing slot hallucination on Prompt #15 (`set_timer` hallucinating `label: 'living room light'`). By contrast, **`Q8_0`** delivers **0.00 pp lossless accuracy retention** across every suite at **278.1 MiB disk / 359.7 MiB active RAM** and **61.1 tok/s** (`1.89×` faster than F16).
+
+2. **Empirical Proof of Finding B (15-Distractor `batch_size=1` = `98.00%`):**
+   Running the **exact same `Hey-Function-270M` v2 weights** quantized to `Q8_0` at **15 distractors** (`16–18` simultaneous tools) with `batch_size=1` (zero left-padding) scored **98.00% (`98/100`, Burmese `my = 100.00%`, Clean Abstain `100.00%`, Malformed `0.00%`, `0.00 pp` drop vs 5 distractors)** — directly confirming that the `91.67%` batched Kaggle result was a Gemma 3 `batch_size=16` float32 SDPA left-padding artifact rather than model degradation.
+

@@ -26,6 +26,7 @@ Hey-Function-Burmese/
 │   ├── verify_dataset.py            # Dataset v2.0 integrity, Draft-7, NFC/Zawgyi & Jinja2 verifier
 │   ├── torture_test_xray.py         # 5-Layer Brutal X-Ray suite (unseen skeletons, traps, zero-shot new tools)
 │   ├── stress_test_live.py          # 18-prompt wild Burmese OOD stress test & interactive CLI
+│   ├── benchmark_gguf_edge.py       # Real CPU GGUF/PyTorch TTFT, RAM & accuracy Pareto benchmark
 │   └── run_kaggle_2xT4.py           # End-to-end Kaggle 2x T4 train + Epoch 1 vs 2 showdown runner
 ├── tests/
 │   └── test_pipeline.py             # 23 automated unit & regression tests (pytest compatible)
@@ -85,7 +86,15 @@ The numbers below are self-evaluated test results measured on our own held-out v
 | Layer 5: Zero-Shot Brand-New Unseen Tools (`n=10`) | 40.0% Name / 20.0% Full | 90.0% Name / 40.0% Full | 90.0% Name / 20.0% Full (1/10 halluc) |
 | Manual 18-Prompt Wild Burmese (`hard30`, 30 tools) | 12/18 (66.7%) | 16/18 (88.9%) | 16/18 (88.9%) |
 
-Full ablation tables and engineering trade-off analysis are documented in [docs/ABLATION_STUDY.md](./docs/ABLATION_STUDY.md).
+### On-Device GGUF Quantization & CPU Benchmark (Intel Alder Lake · 8 Threads · CPU-Only)
+
+| Format | File Size | Active RAM (`-c 2048`) | `pp512` / `tg128` | Held-Out 100 (5d) | Held-Out 100 (15d) | Layer-3 Traps | Wild 18 (`hard30`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| GGUF F16 (ref) | 517.7 MiB | 599.1 MiB | 633.0 / 32.3 tok/s | 98.00% (`my 100%`) | — | 100% N / 91.7% F | 16/18 (88.9%) |
+| GGUF Q8_0 (Recommended) | 278.1 MiB | 359.7 MiB | 602.2 / 61.1 tok/s | 98.00% (`my 100%`) | 98.00% (`my 100%`) | 100% N / 91.7% F | 16/18 (88.9%) |
+| GGUF Q4_K_M | 241.4 MiB | 335.8 MiB | 605.0 / 68.7 tok/s | 97.00% (FP 6.67%) | — | 91.7% N / 83.3% F | 15/18 (83.3%) |
+
+Full ablation tables, Gemma 3 embedding quantization math, and engineering trade-off analysis are documented in [docs/ABLATION_STUDY.md](./docs/ABLATION_STUDY.md).
 
 ---
 

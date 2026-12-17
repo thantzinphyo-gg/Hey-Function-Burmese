@@ -27,7 +27,7 @@ jobs:
 
       - name: Syntax check all Python modules
         run: |
-          python -m py_compile train.py evaluate.py scripts/verify_dataset.py scripts/torture_test_xray.py scripts/stress_test_live.py scripts/run_kaggle_2xT4.py tests/test_pipeline.py
+          python -m py_compile train.py evaluate.py scripts/verify_dataset.py scripts/torture_test_xray.py scripts/stress_test_live.py scripts/benchmark_gguf_edge.py scripts/run_kaggle_2xT4.py tests/test_pipeline.py
 
       - name: Validate YAML configs and JSON benchmark files
         run: |

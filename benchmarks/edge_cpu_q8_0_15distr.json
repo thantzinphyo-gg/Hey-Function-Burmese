@@ -1,0 +1,228 @@
+{
+  "label": "GGUF-Q8_0-15D",
+  "backend": "llamacpp",
+  "hardware": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "cpu": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel",
+    "logical_cores": 12,
+    "threads_used": 8
+  },
+  "footprint": {
+    "file_size_mb": 278.06,
+    "peak_rss_mb": 1729.4,
+    "single_slot_idle_rss_mib_c2048": 356.2,
+    "single_slot_active_rss_mib_c2048": 359.7
+  },
+  "latency": {
+    "mean_ttft_ms": 3111.88,
+    "p50_ttft_ms": 3079.3,
+    "mean_decode_tok_s": 45.96
+  },
+  "heldout_eval": {
+    "probes": 100,
+    "overall_pass_rate": 98.0,
+    "tool_name_acc": 97.65,
+    "full_call_exact": 97.65,
+    "nocall_abstain_rate": 100.0,
+    "false_pos_rate": 0.0,
+    "malformed_rate": 0.0,
+    "by_language": {
+      "code_switch": {
+        "n": 33,
+        "overall_pass_rate": 96.97,
+        "false_pos": 0,
+        "malformed": 0
+      },
+      "en": {
+        "n": 33,
+        "overall_pass_rate": 96.97,
+        "false_pos": 0,
+        "malformed": 0
+      },
+      "my": {
+        "n": 34,
+        "overall_pass_rate": 100.0,
+        "false_pos": 0,
+        "malformed": 0
+      }
+    }
+  },
+  "xray_layer3_traps": {
+    "n": 12,
+    "name_acc": 100.0,
+    "full_acc": 91.67,
+    "details": [
+      {
+        "id": "my_reminder_trap",
+        "name_ok": true,
+        "full_ok": true,
+        "pred": [
+          {
+            "name": "create_reminder",
+            "arguments": {
+              "datetime": "2026-07-09T09:00:00",
+              "title": "ဆေးသောက်ရန်"
+            }
+          }
+        ]
+      },
+      {
+        "id": "en_reminder_trap",
+        "name_ok": true,
+        "full_ok": true,
+        "pred": [
+          {
+            "name": "create_reminder",
+            "arguments": {
+              "datetime": "2026-07-09T10:00:00",
+              "title": "Pay internet bill"
+            }
+          }
+        ]
+      },
+      {
+        "id": "my_calendar_trap",
+        "name_ok": true,
+        "full_ok": false,
+        "pred": [
+          {
+            "name": "create_calendar_event",
+            "arguments": {
+              "datetime": "2026-07-10T14:00:00",
+              "title": "အဖွဲ့အစည်းအဝေး"
+            }
+          }
+        ]
+      },
+      {
+        "id": "my_alarm_vs_timer",
+        "name_ok": true,
+        "full_ok": true,
+        "pred": [
+          {
+            "name": "set_alarm",
+            "arguments": {
+              "time": "06:30 AM"
+            }
+          }
+        ]
+      },
+      {
+        "id": "flashlight_vs_smart_1",
+        "name_ok": true,
+        "full_ok": true,
+        "pred": [
+          {
+            "name": "turn_on_flashlight",
+            "arguments": {}
+          }
+        ]
+      },
+      {
+        "id": "flashlight_vs_smart_2",
+        "name_ok": true,
+        "full_ok": true,
+        "pred": [
+          {
+            "name": "control_smart_device",
+            "arguments": {
+              "action": "turn_on",
+              "device_name": "bedroom light"
+            }
+          }
+        ]
+      },
+      {
+        "id": "brightness_abs_trap",
+        "name_ok": true,
+        "full_ok": true,
+        "pred": [
+          {
+            "name": "set_brightness_level",
+            "arguments": {
+              "level": 20
+            }
+          }
+        ]
+      },
+      {
+        "id": "sms_vs_chat_1",
+        "name_ok": true,
+        "full_ok": true,
+        "pred": [
+          {
+            "name": "send_sms",
+            "arguments": {
+              "message": "ရောက်ပြီ",
+              "recipient": "ကိုမင်း"
+            }
+          }
+        ]
+      },
+      {
+        "id": "sms_vs_chat_2",
+        "name_ok": true,
+        "full_ok": true,
+        "pred": [
+          {
+            "name": "send_chat_message",
+            "arguments": {
+              "message": "ရောက်ပြီ",
+              "platform": "telegram",
+              "recipient": "ကိုမင်း"
+            }
+          }
+        ]
+      },
+      {
+        "id": "email_vs_chat_3",
+        "name_ok": true,
+        "full_ok": true,
+        "pred": [
+          {
+            "name": "send_email",
+            "arguments": {
+              "body": "ပို့လိုက်ပါပြီ",
+              "subject": "အစီရင်ခံစာ",
+              "to": "min@office.mm"
+            }
+          }
+        ]
+      },
+      {
+        "id": "burmese_vol_down",
+        "name_ok": true,
+        "full_ok": true,
+        "pred": [
+          {
+            "name": "control_media",
+            "arguments": {
+              "action": "volume_down"
+            }
+          }
+        ]
+      },
+      {
+        "id": "stopwatch_restart_trap",
+        "name_ok": true,
+        "full_ok": true,
+        "pred": [
+          {
+            "name": "stop_stopwatch",
+            "arguments": {}
+          },
+          {
+            "name": "start_stopwatch",
+            "arguments": {}
+          }
+        ]
+      }
+    ]
+  },
+  "wild18_hard30": [],
+  "llama_bench_cpu_8t": {
+    "pp512_tok_s": 602.19,
+    "tg128_tok_s": 61.11,
+    "build": "llama.cpp b13400"
+  }
+}
