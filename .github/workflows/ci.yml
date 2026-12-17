@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install CPU PyTorch and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install "transformers>=4.51.0" "accelerate>=1.2.0" "pyarrow>=14.0.0" "huggingface-hub>=0.25.0" "tqdm>=4.66.0" "pyyaml>=6.0" "jinja2>=3.1.0" "jsonschema>=4.20.0" "pytest>=8.0.0"
+
+      - name: Syntax check all Python modules
+        run: |
+          python -m py_compile train.py evaluate.py scripts/verify_dataset.py scripts/torture_test_xray.py scripts/stress_test_live.py scripts/run_kaggle_2xT4.py tests/test_pipeline.py
+
+      - name: Validate YAML configs and JSON benchmark files
+        run: |
+          python -c "
+          import glob, json, yaml
+          for p in sorted(glob.glob('configs/*.yaml')):
+              data = yaml.safe_load(open(p, encoding='utf-8'))
+              assert isinstance(data, dict) and len(data) > 0, f'Invalid YAML: {p}'
+              print('[OK] YAML:', p)
+          for p in sorted(glob.glob('benchmarks/*.json')):
+              data = json.load(open(p, encoding='utf-8'))
+              assert isinstance(data, dict) and len(data) > 0, f'Invalid JSON: {p}'
+              print('[OK] JSON:', p)
+          "
+
+      - name: Run automated unit & regression tests
+        run: pytest -v tests/test_pipeline.py

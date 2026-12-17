@@ -1,0 +1,608 @@
+{
+  "layer1_unseen_skeleton": {
+    "n": 20,
+    "name_acc": 1.0,
+    "full_acc": 1.0,
+    "fails": []
+  },
+  "layer2_adversarial_mutation": {
+    "n": 20,
+    "name_acc": 1.0,
+    "full_acc": 1.0,
+    "drop_pp": 0.0,
+    "fails": []
+  },
+  "layer3_confusable_traps": {
+    "n": 12,
+    "name_acc": 1.0,
+    "full_acc": 0.9166666666666666,
+    "details": [
+      {
+        "id": "my_reminder_trap",
+        "name_ok": true,
+        "full_ok": true,
+        "gold": [
+          {
+            "name": "create_reminder",
+            "arguments": {
+              "title": "ဆေးသောက်ရန်",
+              "datetime": "2026-07-09T09:00:00"
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "create_reminder",
+            "arguments": {
+              "datetime": "2026-07-09T09:00:00",
+              "title": "ဆေးသောက်ရန်"
+            }
+          }
+        ]
+      },
+      {
+        "id": "en_reminder_trap",
+        "name_ok": true,
+        "full_ok": true,
+        "gold": [
+          {
+            "name": "create_reminder",
+            "arguments": {
+              "title": "Pay internet bill",
+              "datetime": "2026-07-09T10:00:00"
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "create_reminder",
+            "arguments": {
+              "datetime": "2026-07-09T10:00:00",
+              "title": "Pay internet bill"
+            }
+          }
+        ]
+      },
+      {
+        "id": "my_calendar_trap",
+        "name_ok": true,
+        "full_ok": false,
+        "gold": [
+          {
+            "name": "create_calendar_event",
+            "arguments": {
+              "title": "အဖွဲ့အစည်းအဝေး",
+              "datetime": "2026-07-09T14:00:00"
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "create_calendar_event",
+            "arguments": {
+              "datetime": "2026-07-10T14:00:00",
+              "title": "အဖွဲ့အစည်းအဝေး"
+            }
+          }
+        ]
+      },
+      {
+        "id": "my_alarm_vs_timer",
+        "name_ok": true,
+        "full_ok": true,
+        "gold": [
+          {
+            "name": "set_alarm",
+            "arguments": {
+              "time": "06:30 AM"
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "set_alarm",
+            "arguments": {
+              "time": "06:30 AM"
+            }
+          }
+        ]
+      },
+      {
+        "id": "flashlight_vs_smart_1",
+        "name_ok": true,
+        "full_ok": true,
+        "gold": [
+          {
+            "name": "turn_on_flashlight",
+            "arguments": {}
+          }
+        ],
+        "pred": [
+          {
+            "name": "turn_on_flashlight",
+            "arguments": {}
+          }
+        ]
+      },
+      {
+        "id": "flashlight_vs_smart_2",
+        "name_ok": true,
+        "full_ok": true,
+        "gold": [
+          [
+            {
+              "name": "control_smart_device",
+              "arguments": {
+                "device_name": "အိပ်ခန်းမီး",
+                "action": "turn_on"
+              }
+            }
+          ],
+          [
+            {
+              "name": "control_smart_device",
+              "arguments": {
+                "device_name": "bedroom light",
+                "action": "turn_on"
+              }
+            }
+          ]
+        ],
+        "pred": [
+          {
+            "name": "control_smart_device",
+            "arguments": {
+              "action": "turn_on",
+              "device_name": "bedroom light"
+            }
+          }
+        ]
+      },
+      {
+        "id": "brightness_abs_trap",
+        "name_ok": true,
+        "full_ok": true,
+        "gold": [
+          {
+            "name": "set_brightness_level",
+            "arguments": {
+              "level": 20
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "set_brightness_level",
+            "arguments": {
+              "level": 20
+            }
+          }
+        ]
+      },
+      {
+        "id": "sms_vs_chat_1",
+        "name_ok": true,
+        "full_ok": true,
+        "gold": [
+          {
+            "name": "send_sms",
+            "arguments": {
+              "recipient": "ကိုမင်း",
+              "message": "ရောက်ပြီ"
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "send_sms",
+            "arguments": {
+              "message": "ရောက်ပြီ",
+              "recipient": "ကိုမင်း"
+            }
+          }
+        ]
+      },
+      {
+        "id": "sms_vs_chat_2",
+        "name_ok": true,
+        "full_ok": true,
+        "gold": [
+          {
+            "name": "send_chat_message",
+            "arguments": {
+              "platform": "telegram",
+              "recipient": "ကိုမင်း",
+              "message": "ရောက်ပြီ"
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "send_chat_message",
+            "arguments": {
+              "message": "ရောက်ပြီ",
+              "platform": "telegram",
+              "recipient": "ကိုမင်း"
+            }
+          }
+        ]
+      },
+      {
+        "id": "email_vs_chat_3",
+        "name_ok": true,
+        "full_ok": true,
+        "gold": [
+          {
+            "name": "send_email",
+            "arguments": {
+              "to": "min@office.mm",
+              "subject": "အစီရင်ခံစာ",
+              "body": "ပို့လိုက်ပါပြီ"
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "send_email",
+            "arguments": {
+              "body": "ပို့လိုက်ပါပြီ",
+              "subject": "အစီရင်ခံစာ",
+              "to": "min@office.mm"
+            }
+          }
+        ]
+      },
+      {
+        "id": "burmese_vol_down",
+        "name_ok": true,
+        "full_ok": true,
+        "gold": [
+          {
+            "name": "control_media",
+            "arguments": {
+              "action": "volume_down"
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "control_media",
+            "arguments": {
+              "action": "volume_down"
+            }
+          }
+        ]
+      },
+      {
+        "id": "stopwatch_restart_trap",
+        "name_ok": true,
+        "full_ok": true,
+        "gold": [
+          {
+            "name": "stop_stopwatch",
+            "arguments": {}
+          },
+          {
+            "name": "start_stopwatch",
+            "arguments": {}
+          }
+        ],
+        "pred": [
+          {
+            "name": "stop_stopwatch",
+            "arguments": {}
+          },
+          {
+            "name": "start_stopwatch",
+            "arguments": {}
+          }
+        ]
+      }
+    ]
+  },
+  "layer4_tool_flood": {
+    "5": {
+      "n": 5,
+      "name_acc": 1.0,
+      "full_acc": 1.0,
+      "avg_prompt_tokens": 458.0,
+      "avg_sec": 0.7886769771575928
+    },
+    "15": {
+      "n": 5,
+      "name_acc": 1.0,
+      "full_acc": 1.0,
+      "avg_prompt_tokens": 1132.6,
+      "avg_sec": 0.8552379608154297
+    },
+    "30": {
+      "n": 5,
+      "name_acc": 1.0,
+      "full_acc": 1.0,
+      "avg_prompt_tokens": 2202.6,
+      "avg_sec": 1.0880183219909667
+    },
+    "60": {
+      "n": 5,
+      "name_acc": 1.0,
+      "full_acc": 1.0,
+      "avg_prompt_tokens": 4399.0,
+      "avg_sec": 1.8510939121246337
+    },
+    "96": {
+      "n": 2,
+      "name_acc": 1.0,
+      "full_acc": 1.0,
+      "avg_prompt_tokens": 7037.5,
+      "avg_sec": 2.774248480796814
+    }
+  },
+  "layer5_zeroshot_new_tools": {
+    "n": 10,
+    "name_acc": 0.9,
+    "full_acc": 0.2,
+    "old_tool_hallucinations": 1,
+    "details": [
+      {
+        "id": "zs_coffee_en",
+        "name_ok": true,
+        "full_ok": false,
+        "called_old_tool": false,
+        "gold": [
+          {
+            "name": "order_coffee",
+            "arguments": {
+              "drink_type": "iced latte",
+              "size": "large",
+              "sugar_percent": 50
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "order_coffee",
+            "arguments": {
+              "drink_type": "medium",
+              "size": "50%",
+              "sugar_percent": 50
+            }
+          }
+        ],
+        "raw": "<start_function_call>call:order_coffee{drink_type:<escape>medium<escape>,size:<escape>50%<escape>,sugar_percent:50}<end_function_call>"
+      },
+      {
+        "id": "zs_coffee_my",
+        "name_ok": true,
+        "full_ok": false,
+        "called_old_tool": false,
+        "gold": [
+          {
+            "name": "order_coffee",
+            "arguments": {
+              "drink_type": "Americano",
+              "size": "medium",
+              "sugar_percent": 25
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "order_coffee",
+            "arguments": {
+              "drink_type": "americano",
+              "size": "medium",
+              "sugar_percent": 25
+            }
+          }
+        ],
+        "raw": "<start_function_call>call:order_coffee{drink_type:<escape>americano<escape>,size:<escape>medium<escape>,sugar_percent:25}<end_function_call>"
+      },
+      {
+        "id": "zs_flight_en",
+        "name_ok": true,
+        "full_ok": false,
+        "called_old_tool": false,
+        "gold": [
+          {
+            "name": "book_flight",
+            "arguments": {
+              "origin": "Yangon",
+              "destination": "Mandalay",
+              "departure_date": "2026-07-15",
+              "passengers": 2
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "book_flight",
+            "arguments": {
+              "departure_date": "2026-07-15",
+              "destination": "Mandalay",
+              "origin": "Yangon"
+            }
+          }
+        ],
+        "raw": "<start_function_call>call:book_flight{departure_date:<escape>2026-07-15<escape>,destination:<escape>Mandalay<escape>,origin:<escape>Yangon<escape>}<end_function"
+      },
+      {
+        "id": "zs_flight_my",
+        "name_ok": false,
+        "full_ok": false,
+        "called_old_tool": true,
+        "gold": [
+          {
+            "name": "book_flight",
+            "arguments": {
+              "origin": "ရန်ကုန်",
+              "destination": "ဘန်ကောက်",
+              "departure_date": "2026-07-20",
+              "passengers": 3
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "create_reminder",
+            "arguments": {
+              "datetime": "2026-07-20T15:00:00",
+              "title": "ဘန်ကောက် လေယာဉ်လက်မှတ်"
+            }
+          }
+        ],
+        "raw": "<start_function_call>call:create_reminder{datetime:<escape>2026-07-20T15:00:00<escape>,title:<escape>ဘန်ကောက် လေယာဉ်လက်မှတ်<escape>}<end_function_call>"
+      },
+      {
+        "id": "zs_split_en",
+        "name_ok": true,
+        "full_ok": false,
+        "called_old_tool": false,
+        "gold": [
+          {
+            "name": "split_bill",
+            "arguments": {
+              "total_amount_mmk": 45000,
+              "num_people": 5
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "split_bill",
+            "arguments": {
+              "num_people": 5
+            }
+          }
+        ],
+        "raw": "<start_function_call>call:split_bill{num_people:5}<end_function_call>"
+      },
+      {
+        "id": "zs_split_my",
+        "name_ok": true,
+        "full_ok": false,
+        "called_old_tool": false,
+        "gold": [
+          {
+            "name": "split_bill",
+            "arguments": {
+              "total_amount_mmk": 60000,
+              "num_people": 4
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "split_bill",
+            "arguments": {
+              "num_people": 4
+            }
+          }
+        ],
+        "raw": "<start_function_call>call:split_bill{num_people:4}<end_function_call>"
+      },
+      {
+        "id": "zs_parcel_en",
+        "name_ok": true,
+        "full_ok": true,
+        "called_old_tool": false,
+        "gold": [
+          {
+            "name": "check_parcel_tracking",
+            "arguments": {
+              "carrier": "Royal Express",
+              "tracking_number": "RX998877"
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "check_parcel_tracking",
+            "arguments": {
+              "carrier": "Royal Express",
+              "tracking_number": "RX998877"
+            }
+          }
+        ],
+        "raw": "<start_function_call>call:check_parcel_tracking{carrier:<escape>Royal Express<escape>,tracking_number:<escape>RX998877<escape>}<end_function_call>"
+      },
+      {
+        "id": "zs_parcel_cs",
+        "name_ok": true,
+        "full_ok": true,
+        "called_old_tool": false,
+        "gold": [
+          {
+            "name": "check_parcel_tracking",
+            "arguments": {
+              "carrier": "Ninja Van",
+              "tracking_number": "NV123456"
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "check_parcel_tracking",
+            "arguments": {
+              "carrier": "Ninja Van",
+              "tracking_number": "NV123456"
+            }
+          }
+        ],
+        "raw": "<start_function_call>call:check_parcel_tracking{carrier:<escape>Ninja Van<escape>,tracking_number:<escape>NV123456<escape>}<end_function_call>"
+      },
+      {
+        "id": "zs_laundry_en",
+        "name_ok": true,
+        "full_ok": false,
+        "called_old_tool": false,
+        "gold": [
+          {
+            "name": "schedule_laundry_pickup",
+            "arguments": {
+              "address": "12 Pyay Road",
+              "pickup_time": "05:00 PM",
+              "express": true
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "schedule_laundry_pickup",
+            "arguments": {
+              "address": "12 Pyay Road",
+              "express": true
+            }
+          }
+        ],
+        "raw": "<start_function_call>call:schedule_laundry_pickup{address:<escape>12 Pyay Road<escape>,express:true}<end_function_call>"
+      },
+      {
+        "id": "zs_laundry_cs",
+        "name_ok": true,
+        "full_ok": false,
+        "called_old_tool": false,
+        "gold": [
+          {
+            "name": "schedule_laundry_pickup",
+            "arguments": {
+              "address": "လှည်းတန်း ၁၅ လမ်း",
+              "pickup_time": "05:00 PM",
+              "express": true
+            }
+          }
+        ],
+        "pred": [
+          {
+            "name": "schedule_laundry_pickup",
+            "arguments": {
+              "address": "လှည်းတန်း ၁၅ လမ်း",
+              "express": true
+            }
+          }
+        ],
+        "raw": "<start_function_call>call:schedule_laundry_pickup{address:<escape>လှည်းတန်း ၁၅ လမ်း<escape>,express:true}<end_function_call>"
+      }
+    ]
+  },
+  "total_sec": 89.5
+}

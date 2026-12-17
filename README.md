@@ -1,8 +1,10 @@
 # Hey-Function-Burmese
 
+[![CI](https://github.com/thantzinphyo-gg/Hey-Function-Burmese/actions/workflows/ci.yml/badge.svg)](https://github.com/thantzinphyo-gg/Hey-Function-Burmese/actions/workflows/ci.yml)
+
 > Lightweight On-Device Burmese (Myanmar) & English Function-Calling Suite
 
-[Model (Hey-Function-270M)](https://huggingface.co/thantzinphyo/Hey-Function-270M) · [Dataset (Hey-Function-Burmese)](https://huggingface.co/datasets/thantzinphyo/Hey-Function-Burmese) · [Base Model (FunctionGemma-270M)](https://huggingface.co/google/functiongemma-270m-it)
+[Model (Hey-Function-270M)](https://huggingface.co/thantzinphyo/Hey-Function-270M) · [Dataset (Hey-Function-Burmese)](https://huggingface.co/datasets/thantzinphyo/Hey-Function-Burmese) · [Base Model (FunctionGemma-270M)](https://huggingface.co/google/functiongemma-270m-it) · [Ablation Study](./docs/ABLATION_STUDY.md)
 
 Open-source training, verification, and benchmarking suite for Hey-Function-270M — a 270M-parameter on-device function-calling model fine-tuned on 100,705 Burmese (Unicode), English, and Burmese–English code-switching examples across 96 real-world tools (Dataset v2.0).
 
@@ -12,16 +14,22 @@ Open-source training, verification, and benchmarking suite for Hey-Function-270M
 
 ```text
 Hey-Function-Burmese/
-├── train.py                         # Single-GPU & 2x T4 DDP multi-turn fine-tuning pipeline (v1.2)
-├── evaluate.py                      # 13-stage, 3-language, 2-GPU benchmark + --e2e_multiturn (v1.1)
+├── .github/workflows/ci.yml         # Automated GitHub Actions CI (syntax, config/JSON, 23 pytest tests)
+├── configs/
+│   ├── train_v2_2xT4.yaml           # Reproducible v2 2x T4 DDP training config
+│   └── eval_e2e.yaml                # Reproducible True E2E evaluation config
+├── docs/
+│   └── ABLATION_STUDY.md            # Base vs v1.0 vs v2 Ep1/Ep2 empirical ablation & systems analysis
+├── train.py                         # Single-GPU & 2x T4 DDP multi-turn fine-tuning pipeline (v1.2 + YAML)
+├── evaluate.py                      # 13-stage, 3-language, 2-GPU True E2E benchmark (v1.2 + token-sort/eager)
 ├── scripts/
 │   ├── verify_dataset.py            # Dataset v2.0 integrity, Draft-7, NFC/Zawgyi & Jinja2 verifier
 │   ├── torture_test_xray.py         # 5-Layer Brutal X-Ray suite (unseen skeletons, traps, zero-shot new tools)
 │   ├── stress_test_live.py          # 18-prompt wild Burmese OOD stress test & interactive CLI
 │   └── run_kaggle_2xT4.py           # End-to-end Kaggle 2x T4 train + Epoch 1 vs 2 showdown runner
 ├── tests/
-│   └── test_pipeline.py             # 15 automated unit & regression tests
-├── benchmarks/                      # Verified v1.0 JSON evaluation reports (Base, 1K, 10K, 15-Distractor)
+│   └── test_pipeline.py             # 23 automated unit & regression tests (pytest compatible)
+├── benchmarks/                      # Verified v2 JSON evaluation reports + Base reference report
 ├── CHANGELOG.md
 ├── requirements.txt
 ├── README.md
@@ -30,45 +38,54 @@ Hey-Function-Burmese/
 
 ---
 
-## Evaluation Results (v1.0 Baseline)
+## Evaluation Results (Hey-Function-270M v2)
 
-The numbers below are self-evaluated test results for v1.0 measured on our own 10,000-row validation set (`do_sample=False`), not official external benchmark scores. Full v1.0 JSON logs are included in [`benchmarks/`](./benchmarks). (v2 results will be added once training finishes.)
+The numbers below are self-evaluated test results measured on our own held-out validation split (`do_sample=False`), not official external benchmark scores. All v2 multi-turn results use true end-to-end rollout (`--e2e_multiturn`, Turn-2 receives the model's actual Turn-1 output with zero gold rescue) and strict per-tool factual grounding. Raw JSON logs are included in [`benchmarks/`](./benchmarks).
 
 ### Overall Summary
 
-| Test Set | Probes | Overall Pass | Tool Name | Full Exact | No-Call Abstain | False Positive |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Base Model (`functiongemma-270m-it`, 1K) | 1,132 | 38.87% | 44.68% | 28.32% | 82.35% | 17.19% |
-| Hey-Function-270M (1K, 5 distractors) | 1,132 | 99.47% | 99.56% | 99.34% | 100.00% | 0.00% |
-| Hey-Function-270M (Full 10K, 5 distractors) | 11,305 | 99.19% | 99.74% | 99.10% | 99.54% | 0.46% |
-| Hey-Function-270M (1K, 15 distractors) | 1,132 | 99.47% | 99.67% | 99.34% | 100.00% | 0.00% |
+| Test Set | Probes | Overall Pass | Tool Name | Full Exact | No-Call Abstain | False Positive | Malformed |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Base Model (`functiongemma-270m-it`, 1K, ref) | 1,132 | 38.87% | 44.68% | 28.32% | 82.35% | 17.19% | — |
+| Full 10.4K E2E (5 distractors) | 11,735 | 97.54% | 97.97% | 97.35% | 99.01% | 0.58% | 0.02% |
+| Wild Burmese Add-On E2E (400 rows, 5 distr.) | 430 | 99.07% | 100.00% | 99.20% | 98.18% | 1.82% | 0.00% |
+| 15-Distractor E2E (1K, `batch_size=16`)* | 1,129 | 91.67% | 91.02% | 90.25% | 98.15% | 0.93% | 0.11% |
 
-### Breakdown by Language
+*\*See [docs/ABLATION_STUDY.md](./docs/ABLATION_STUDY.md) for the Gemma 3 batched float32 SDPA left-padding root-cause analysis and the `evaluate.py` v1.2 token-sorting + `eager` fix.*
 
-| Language | Base (1K) | Fine-Tuned (1K) | Full 10K (11,305 probes) | 15-Distractor (1K) |
-| :--- | :---: | :---: | :---: | :---: |
-| English (`en`) | 53.09% | 99.23% | 98.63% | 98.97% |
-| Burmese (`my`) | 21.39% | 99.13% | 99.10% | 99.42% |
-| Code-Switch (`code_switch`) | 40.20% | 100.00% | 99.80% | 100.00% |
+### Breakdown by Language (Full 10.4K E2E)
 
-### Task & Multi-Turn Breakdown (Full 10K)
+| Language | Base (1K, ref) | Full 10.4K E2E (11,735 probes) | Wild Burmese Add-On E2E (430 probes) |
+| :--- | :---: | :---: | :---: |
+| English (`en`) | 53.09% | 96.80% (`n=3,874`) | — |
+| Burmese (`my`) | 21.39% | 97.74% (`n=3,976`) | 98.89% (`n=359`) |
+| Code-Switch (`code_switch`) | 40.20% | 98.07% (`n=3,885`) | 100.00% (`n=71`) |
+
+### Task & Multi-Turn Breakdown (Full 10.4K True E2E)
 
 | Task / Stage | Probes | Result |
 | :--- | :---: | :--- |
-| Single-turn single call | 5,451 | Name 99.60%, Full Exact 99.17% |
-| Single-turn parallel call | 2,233 | Name 99.91%, Full Exact 98.48%, Parallel F1 99.97% |
-| Single-turn no-call guard | 1,011 | Clean Abstain 99.60%, False Positive 0.40% |
-| Multi-turn 2A (tool summary) | 540 / 540 | Turn-1 Full 100.00%, Turn-2 Grounded 100.00% |
-| Multi-turn 2B (clarification) | 384 / 384 | Turn-1 Abstain 99.74%, Turn-2 Full 100.00% |
-| Multi-turn 2C (coreference) | 220 / 220 | Turn-1 Full 100.00%, Turn-2 Name 100.00% / Full 98.64% |
-| Multi-turn 2D (safety confirm) | 79 / 79 | Turn-1 Guard 94.94% (FP 5.06%), Turn-2 Full 100.00% |
-| Multi-turn 2D (safety cancel) | 82 / 82 | Turn-1 Guard 98.78%, Turn-2 Clean Abort 100.00% |
+| Single-turn single call | 5,792 | Name 98.19%, Full Exact 97.69%, Malformed 0.02% |
+| Single-turn parallel call | 2,252 | Name 97.87%, Full Exact 96.63%, Parallel F1 98.97% |
+| Single-turn no-call guard | 1,021 | Clean Abstain 99.41%, False Positive 0.59% |
+| Multi-turn 2A (tool summary) | 540 / 540 | Turn-1 Full 98.52%, Strict Grounded & E2E Both-Turns 95.74% |
+| Multi-turn 2B (clarification) | 384 / 384 | Turn-1 Abstain 100.00%, E2E Both-Turns 96.61% |
+| Multi-turn 2C (coreference) | 220 / 220 | Turn-1 Full 98.18%, E2E Both-Turns 96.36% |
+| Multi-turn 2D (safety confirm) | 94 / 94 | Turn-1 Guard 93.62% (FP 6.38%), E2E Both-Turns 90.43% |
+| Multi-turn 2D (safety cancel) | 97 / 97 | Turn-1 Guard 98.97%, E2E Both-Turns 98.97% |
 
-### Evaluation Notes & Reproducibility
+### Adversarial & Generalization Stress Tests (`batch_size=1`)
 
-The 99.19% score is a self-tested result on 10,000 separate conversations that were never used during training, using the same clean and polite phrasing style as the dataset (see Known Limitations & Safety below for casual slang and typo test results).
+| Stress Test | v1.0 Baseline | v2 Epoch 1 | v2 Epoch 2 (Released) |
+| :--- | :---: | :---: | :---: |
+| Layer 1: Unseen-Skeleton Clean (`n=20`) | 100.0% | 100.0% | 100.0% (20/20) |
+| Layer 2: Adversarial Mutation (`n=20`) | 85.0% (-15 pp) | 100.0% (+0 pp) | 100.0% (+0.0 pp drop) |
+| Layer 3: Confusable-Pair Traps (`n=12`) | 75.0% Name / 58.3% Full | 100.0% (12/12) | 100.0% Name / 91.7% Full (11/12) |
+| Layer 4: Tool-Flood (`5 → 15 → 30 → 60 → 96` tools) | 100 → 100 → 100 → 60 → 0% | 100% up to 96t | 100% up to 96t (7,038 tok) |
+| Layer 5: Zero-Shot Brand-New Unseen Tools (`n=10`) | 40.0% Name / 20.0% Full | 90.0% Name / 40.0% Full | 90.0% Name / 20.0% Full (1/10 halluc) |
+| Manual 18-Prompt Wild Burmese (`hard30`, 30 tools) | 12/18 (66.7%) | 16/18 (88.9%) | 16/18 (88.9%) |
 
-The full dataset, training code, evaluation scripts, and raw JSON test reports are publicly available so anyone can verify or reproduce these results.
+Full ablation tables and engineering trade-off analysis are documented in [docs/ABLATION_STUDY.md](./docs/ABLATION_STUDY.md).
 
 ---
 
@@ -87,67 +104,27 @@ pip install -r requirements.txt
 python scripts/verify_dataset.py --template ./chat_template.jinja
 ```
 
-### 3. Train (Single GPU or 2x Tesla T4 DDP)
+### 3. Train (YAML Config or Direct CLI)
 
 ```bash
-# 2x T4 DDP (Global Batch Size = 32, T4-safe VRAM with v1.2 robustness flags)
-torchrun --nproc_per_node=2 train.py \
-  --model_id google/functiongemma-270m-it \
-  --train_path ./train.parquet \
-  --eval_path ./eval.parquet \
-  --output_dir ./functiongemma-270m-v2 \
-  --epochs 2 \
-  --batch_size 2 \
-  --grad_accum 8 \
-  --eval_batch_size 4 \
-  --precision fp16 \
-  --learning_rate 2e-5 \
-  --num_distractors 6 \
-  --max_distractors 15 \
-  --hard_neg_prob 0.40 \
-  --tool_alias_prob 0.20 \
-  --perturb_prob 0.15 \
-  --eval_steps 1000 \
-  --max_eval_samples 2000 \
-  --save_epoch_snapshots_dir ./epoch_snapshots \
-  --resume_from_checkpoint auto
+# 2x T4 DDP via reproducible YAML config (CLI flags override any YAML field)
+torchrun --standalone --nproc_per_node=2 train.py --config configs/train_v2_2xT4.yaml
 ```
 
 ### 4. Benchmark & Compare
 
 ```bash
-# Full 10,000-row validation (11,305 probes)
-python evaluate.py \
-  --model_path thantzinphyo/Hey-Function-270M \
-  --eval_path ./eval.parquet \
-  --max_samples 0 \
-  --num_distractors 5 \
-  --batch_size 16 \
-  --output_dir ./eval_ft_full10k
+# Full 10,400-row True End-to-End evaluation via YAML config
+python evaluate.py --config configs/eval_e2e.yaml
 
-# 15-Distractor OOD Stress Test
-python evaluate.py \
-  --model_path thantzinphyo/Hey-Function-270M \
-  --eval_path ./eval.parquet \
-  --max_samples 1000 \
-  --num_distractors 15 \
-  --batch_size 16 \
-  --output_dir ./eval_ft_stress15
-
-# True End-to-End Multi-Turn Rollout (v1.1: chains actual Turn-1 output into Turn-2 + strict per-tool grounding)
-python evaluate.py \
-  --model_path thantzinphyo/Hey-Function-270M \
-  --eval_path ./eval.parquet \
-  --max_samples 1000 \
-  --num_distractors 5 \
-  --e2e_multiturn \
-  --output_dir ./eval_ft_e2e_v1_1
+# 15-Distractor stress test (CLI overrides YAML cleanly)
+python evaluate.py --config configs/eval_e2e.yaml --max_samples 1000 --num_distractors 15 --output_dir ./eval_v2_stress15_e2e
 ```
 
-### 5. Run Unit Tests, 5-Layer X-Ray & Live Burmese Stress Test (CPU or GPU)
+### 5. Run Unit Tests, 5-Layer X-Ray & Live Burmese Stress Test
 
 ```bash
-python tests/test_pipeline.py
+pytest -v tests/test_pipeline.py
 python scripts/torture_test_xray.py --model_path thantzinphyo/Hey-Function-270M
 python scripts/stress_test_live.py --model_path thantzinphyo/Hey-Function-270M --tool_set hard30
 python scripts/stress_test_live.py --model_path thantzinphyo/Hey-Function-270M --interactive
@@ -157,18 +134,18 @@ python scripts/stress_test_live.py --model_path thantzinphyo/Hey-Function-270M -
 
 ## Known Limitations & Safety
 
-- **Calendar Arithmetic:** Multi-week relative weekday expressions (e.g., "next Tuesday") show ~3.8% off-by-one-day error despite 100.00% tool-name accuracy; validate dates client-side.
-- **Wild Slang, Typos & Phonetic App Names:** On a separate 18-prompt wild Burmese OOD stress test (rough slang, missing tone marks like `ပိုပေး`, Burmese phonetic app names like `တယ်လီဂရမ်`), accuracy is 13/18 (72.2%, 8 tools) and 12/18 (66.7%, 30 tools). Normalize STT app names to Latin script and scope active tools to 5–15 per request.
-- **Function Router Only:** Designed strictly for tool routing; route open-domain Burmese QA to a general chat model.
-- **App-Level Confirmation:** Always enforce deterministic client UI confirmation before executing critical vehicle controls, emergency SOS, payments, or destructive actions.
+- **Zero-Shot Unseen Tool Arguments:** Brand-new unseen tool routing reached 90% (`9/10`), while full exact argument filling remains 20% (`2/10`) in Epoch 2; unseen tools benefit from explicit parameter descriptions or few-shot examples.
+- **Relative Dates & Casual Note Splitting:** Occasional off-by-one-day errors can occur on relative calendar expressions, and unquoted note commands can split `title` and `content` awkwardly.
+- **Batched Float32 SDPA Sensitivity:** Use `evaluate.py` v1.2 (`--attn_impl auto`, which routes float32/T4 to `eager` with exact token-length sorting) or `batch_size=1` for on-device inference.
+- **Function Router Only & App Confirmation:** Route open-domain Burmese QA to a general chat model, and always enforce deterministic client UI confirmation before executing car controls, emergency SOS, payments, or destructive actions.
 
 ---
 
 ## License
 
 - **Codebase:** [Apache 2.0 License](./LICENSE)
-- Dataset (`Hey-Function-Burmese`): CC-BY-4.0
-- Model (`Hey-Function-270M`): [Gemma Terms of Use](https://ai.google.dev/gemma/terms)
+- **Dataset (`Hey-Function-Burmese`):** CC-BY-4.0
+- **Model (`Hey-Function-270M`):** [Gemma Terms of Use](https://ai.google.dev/gemma/terms)
 
 ## Citation
 

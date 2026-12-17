@@ -2,6 +2,17 @@
 
 All notable changes to the **Hey-Function-Burmese** training and evaluation pipeline are documented in this file.
 
+## [v2.1 / Production Engineering & Ablation Suite] - 2026-12-17
+
+Production hardening, empirical ablation documentation, reproducible YAML configs, and GitHub Actions CI following the v2 2x T4 release (`97.54%` Full 10.4K True E2E, `99.07%` Wild Burmese Add-On, `100%` 96-tool flood, `90%` Zero-Shot New-Tool Name, `16/18` Wild Burmese `hard30`):
+
+- **`evaluate.py` v1.2 (Gemma 3 Batched Padding Fix):** Added `resolve_eval_precision_and_attn()` (`--attn_impl auto` routes float32/T4/CPU to `eager` and Ampere+ bf16 to `sdpa`), `sort_prompts_by_token_length()` (exact token count sorting instead of char length to eliminate EN/MY padding skew), and `pad_to_multiple_of=8` for batched tokenization.
+- **YAML Config Management:** Added `--config` support with fail-fast unknown-key validation to both `train.py` and `evaluate.py`, plus reproducible `configs/train_v2_2xT4.yaml` and `configs/eval_e2e.yaml`.
+- **Automated CI & Expanded Test Suite:** Added `.github/workflows/ci.yml` and expanded `tests/test_pipeline.py` from 15 to **23 automated pytest unit & regression tests**.
+- **Empirical Ablation Study:** Added `docs/ABLATION_STUDY.md` and synced verified v2 JSON reports under `benchmarks/`.
+
+---
+
 ## [v2.0 / train.py v1.2] - 2026-12-16
 
 Major robustness expansion guided by the 5-Layer X-Ray Torture Test (`torture_test_xray.py`):

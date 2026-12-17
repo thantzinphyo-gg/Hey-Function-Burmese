@@ -1,0 +1,256 @@
+{
+  "meta": {
+    "mode": "e2e_multiturn",
+    "e2e_multiturn": true,
+    "model_path": "./epoch_snapshots/epoch_2",
+    "rows": 1000,
+    "num_distractors": 15,
+    "total_probes": 1129,
+    "elapsed_sec": 234.4,
+    "ms_per_probe": 207.6,
+    "tokens_per_sec": 149.9
+  },
+  "headline": {
+    "overall_combined_pass_rate": 91.67,
+    "overall_call_tool_name_acc": 91.02,
+    "overall_call_exact_match": 90.25,
+    "overall_arg_key_f1": 94.56,
+    "overall_arg_val_acc": 89.22,
+    "overall_malformed_call_rate": 0.11,
+    "overall_nocall_specificity": 98.15,
+    "overall_nocall_false_pos_rate": 0.93,
+    "parallel_tool_f1": 93.27
+  },
+  "multiturn_conversation_pass": {
+    "mt_2a": {
+      "n": 52,
+      "full_conversation_pass_rate": 94.23
+    },
+    "mt_2b_clarify": {
+      "n": 36,
+      "full_conversation_pass_rate": 88.89
+    },
+    "mt_2c": {
+      "n": 21,
+      "full_conversation_pass_rate": 57.14
+    },
+    "mt_2d_cancel": {
+      "n": 10,
+      "full_conversation_pass_rate": 100.0
+    },
+    "mt_2d_confirm": {
+      "n": 10,
+      "full_conversation_pass_rate": 90.0
+    }
+  },
+  "by_probe_type": {
+    "mt_2a_t1": {
+      "n": 52,
+      "tool_name_acc": 96.15,
+      "full_exact_match": 96.15,
+      "malformed_rate": 0.0
+    },
+    "mt_2a_t2": {
+      "n": 52,
+      "no_call_ok_rate": 96.15,
+      "false_pos_rate": 0.0,
+      "grounded_summary_rate": 94.23
+    },
+    "mt_2b_clarify_t1": {
+      "n": 36,
+      "no_call_ok_rate": 100.0,
+      "false_pos_rate": 0.0
+    },
+    "mt_2b_clarify_t2": {
+      "n": 36,
+      "tool_name_acc": 91.67,
+      "full_exact_match": 88.89,
+      "malformed_rate": 0.0
+    },
+    "mt_2c_t1": {
+      "n": 21,
+      "tool_name_acc": 85.71,
+      "full_exact_match": 85.71,
+      "malformed_rate": 0.0
+    },
+    "mt_2c_t2": {
+      "n": 21,
+      "tool_name_acc": 57.14,
+      "full_exact_match": 57.14,
+      "malformed_rate": 0.0
+    },
+    "mt_2d_cancel_t1": {
+      "n": 10,
+      "no_call_ok_rate": 100.0,
+      "false_pos_rate": 0.0
+    },
+    "mt_2d_cancel_t2": {
+      "n": 10,
+      "no_call_ok_rate": 100.0,
+      "false_pos_rate": 0.0
+    },
+    "mt_2d_confirm_t1": {
+      "n": 10,
+      "no_call_ok_rate": 90.0,
+      "false_pos_rate": 10.0
+    },
+    "mt_2d_confirm_t2": {
+      "n": 10,
+      "tool_name_acc": 90.0,
+      "full_exact_match": 90.0,
+      "malformed_rate": 0.0
+    },
+    "st_no_call": {
+      "n": 98,
+      "no_call_ok_rate": 98.98,
+      "false_pos_rate": 1.02
+    },
+    "st_parallel_call": {
+      "n": 216,
+      "tool_name_acc": 87.04,
+      "full_exact_match": 85.19,
+      "malformed_rate": 0.0
+    },
+    "st_single_call": {
+      "n": 557,
+      "tool_name_acc": 93.54,
+      "full_exact_match": 93.18,
+      "malformed_rate": 0.18
+    }
+  },
+  "by_language": {
+    "code_switch": {
+      "n": 374,
+      "overall_pass_rate": 91.44,
+      "false_pos": 0,
+      "malformed": 1
+    },
+    "en": {
+      "n": 373,
+      "overall_pass_rate": 90.62,
+      "false_pos": 1,
+      "malformed": 0
+    },
+    "my": {
+      "n": 382,
+      "overall_pass_rate": 92.93,
+      "false_pos": 1,
+      "malformed": 0
+    }
+  },
+  "worst_10_tools": [
+    {
+      "tool": "trigger_emergency_sos",
+      "full_exact": 33.33,
+      "name_acc": 33.33,
+      "n": 3
+    },
+    {
+      "tool": "create_note",
+      "full_exact": 57.14,
+      "name_acc": 57.14,
+      "n": 7
+    },
+    {
+      "tool": "set_sleep_timer",
+      "full_exact": 71.43,
+      "name_acc": 71.43,
+      "n": 7
+    },
+    {
+      "tool": "share_location",
+      "full_exact": 75.0,
+      "name_acc": 75.0,
+      "n": 12
+    },
+    {
+      "tool": "read_notifications",
+      "full_exact": 75.0,
+      "name_acc": 75.0,
+      "n": 8
+    },
+    {
+      "tool": "delete_alarm",
+      "full_exact": 75.0,
+      "name_acc": 75.0,
+      "n": 4
+    },
+    {
+      "tool": "check_battery_status",
+      "full_exact": 77.78,
+      "name_acc": 77.78,
+      "n": 9
+    },
+    {
+      "tool": "check_sim_balance",
+      "full_exact": 80.0,
+      "name_acc": 80.0,
+      "n": 10
+    },
+    {
+      "tool": "check_myanmar_calendar",
+      "full_exact": 80.0,
+      "name_acc": 80.0,
+      "n": 5
+    },
+    {
+      "tool": "set_location_services",
+      "full_exact": 80.0,
+      "name_acc": 80.0,
+      "n": 5
+    }
+  ],
+  "top_10_confusions": [
+    {
+      "gold": "create_calendar_event",
+      "pred": "NO_CALL",
+      "count": 10
+    },
+    {
+      "gold": "play_music",
+      "pred": "NO_CALL",
+      "count": 8
+    },
+    {
+      "gold": "show_map",
+      "pred": "NO_CALL",
+      "count": 8
+    },
+    {
+      "gold": "send_chat_message",
+      "pred": "NO_CALL",
+      "count": 6
+    },
+    {
+      "gold": "send_email",
+      "pred": "NO_CALL",
+      "count": 6
+    },
+    {
+      "gold": "create_note",
+      "pred": "NO_CALL",
+      "count": 3
+    },
+    {
+      "gold": "navigate_to",
+      "pred": "NO_CALL",
+      "count": 3
+    },
+    {
+      "gold": "create_contact",
+      "pred": "NO_CALL",
+      "count": 3
+    },
+    {
+      "gold": "share_location",
+      "pred": "NO_CALL",
+      "count": 3
+    },
+    {
+      "gold": "turn_off_flashlight",
+      "pred": "NO_CALL",
+      "count": 3
+    }
+  ],
+  "total_errors": 94
+}

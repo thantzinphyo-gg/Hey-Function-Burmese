@@ -653,6 +653,63 @@ def _truncate_at_stop(ids: List[int], stop_ids: set, pad_id: Optional[int]) -> L
     return out
 
 
+def resolve_eval_precision_and_attn(
+    precision: str,
+    attn_impl: str,
+    use_cuda: bool,
+    compute_major: int,
+    bf16_supported: bool,
+) -> Tuple[Any, str]:
+    """Selects numerically safe dtype & attention backend for Gemma 3 evaluation.
+
+    - Precision: native bf16 ONLY on Ampere+ (SM >= 8.0); native float32 on T4 (SM 7.5) and CPU
+      (avoids Gemma 3 fp16 overflow and PyTorch 2.6+ slow emulated bf16 on SM 7.5).
+    - Attention: uses eager on float32/T4/CPU to avoid Gemma 3 hybrid sliding-window (512)
+      batched left-padding SDPA -inf/NaN empty-output anomalies; uses sdpa on bf16 Ampere+.
+    """
+    import torch
+
+    is_ampere_plus = bool(use_cuda and compute_major >= 8)
+    if precision == "bf16" or (precision == "auto" and is_ampere_plus and bf16_supported):
+        load_dtype = torch.bfloat16
+    elif precision == "fp16":
+        load_dtype = torch.float16
+    else:
+        load_dtype = torch.float32
+
+    if attn_impl in ("sdpa", "eager"):
+        resolved_attn = attn_impl
+    elif use_cuda and load_dtype == torch.bfloat16 and is_ampere_plus:
+        resolved_attn = "sdpa"
+    else:
+        resolved_attn = "eager"
+
+    return load_dtype, resolved_attn
+
+
+def sort_prompts_by_token_length(prompts: List[str], tokenizer: Any) -> Tuple[List[int], List[str]]:
+    """Sorts prompts by exact token length (not char length) to minimize mixed-script EN/MY padding waste."""
+    if not prompts:
+        return [], []
+    tok_lens = [len(tokenizer.encode(p, add_special_tokens=False)) for p in prompts]
+    order = sorted(range(len(prompts)), key=lambda i: tok_lens[i])
+    return order, [prompts[i] for i in order]
+
+
+def load_yaml_config(config_path: str, valid_keys: set) -> Dict[str, Any]:
+    """Loads a YAML config file and rejects unknown keys so config typos fail fast."""
+    import yaml
+
+    with open(config_path, "r", encoding="utf-8") as fh:
+        cfg = yaml.safe_load(fh) or {}
+    if not isinstance(cfg, dict):
+        raise ValueError(f"YAML config must be a mapping (got {type(cfg).__name__}): {config_path}")
+    unknown = sorted(set(cfg.keys()) - valid_keys)
+    if unknown:
+        raise ValueError(f"Unknown config key(s) in {config_path}: {unknown}")
+    return cfg
+
+
 def _eval_worker_single_gpu(
     rank: int,
     world_size: int,
@@ -663,6 +720,7 @@ def _eval_worker_single_gpu(
     max_new_tokens: int,
     precision: str,
     out_json_path: Optional[str],
+    attn_impl: str = "auto",
 ) -> Optional[Tuple[List[str], int]]:
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer, __version__ as tf_ver
@@ -679,26 +737,25 @@ def _eval_worker_single_gpu(
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token_id = tokenizer.eos_token_id or 0
 
-    # CRITICAL for T4 (SM 7.5): Gemma 3 overflows pure float16 and PyTorch 2.6+ emulates bf16 slowly on SM 7.5
-    # -> use native bf16 ONLY on Ampere+ (SM >= 8.0), and native float32 on T4/CPU (only 1.08 GB for 270M!)
-    is_ampere_plus = bool(use_cuda and torch.cuda.get_device_capability(rank)[0] >= 8)
-    if precision == "bf16" or (precision == "auto" and is_ampere_plus and torch.cuda.is_bf16_supported()):
-        load_dtype = torch.bfloat16
-    elif precision == "fp16":
-        load_dtype = torch.float16
-    else:
-        load_dtype = torch.float32
+    compute_major = int(torch.cuda.get_device_capability(rank)[0]) if use_cuda else 0
+    bf16_ok = bool(use_cuda and torch.cuda.is_bf16_supported())
+    load_dtype, resolved_attn = resolve_eval_precision_and_attn(
+        precision=precision,
+        attn_impl=attn_impl,
+        use_cuda=use_cuda,
+        compute_major=compute_major,
+        bf16_supported=bf16_ok,
+    )
 
     if rank == 0:
-        print(f"[Eval] Inference dtype: {load_dtype} | batch_size={batch_size} | max_new_tokens={max_new_tokens}")
+        print(f"[Eval] Inference dtype: {load_dtype} | attn={resolved_attn} | batch_size={batch_size} | max_new_tokens={max_new_tokens}")
 
     dtype_kw = {"dtype": load_dtype} if int(tf_ver.split(".")[0]) >= 5 else {"torch_dtype": load_dtype}
-    attn_impl = "sdpa" if use_cuda else "eager"
     try:
         model = AutoModelForCausalLM.from_pretrained(
             model_path,
             token=hf_token,
-            attn_implementation=attn_impl,
+            attn_implementation=resolved_attn,
             **dtype_kw,
         )
     except Exception:
@@ -725,9 +782,8 @@ def _eval_worker_single_gpu(
             stop_ids.add(tid)
     eos_list = sorted(stop_ids) if stop_ids else tokenizer.eos_token_id
 
-    # Sort shard by prompt length to cut left-padding waste ~50% (restored to original order below)
-    order = sorted(range(len(prompts_shard)), key=lambda i: len(prompts_shard[i]))
-    sorted_prompts = [prompts_shard[i] for i in order]
+    # Sort shard by exact token length to prevent mixed EN/MY left-padding skew (restored below)
+    order, sorted_prompts = sort_prompts_by_token_length(prompts_shard, tokenizer)
 
     sorted_preds: List[str] = []
     total_gen_tokens = 0
@@ -739,6 +795,7 @@ def _eval_worker_single_gpu(
             batch_prompts,
             return_tensors="pt",
             padding=True,
+            pad_to_multiple_of=8 if len(batch_prompts) > 1 else None,
             add_special_tokens=False,
         )
         if use_cuda:
@@ -812,6 +869,7 @@ def _run_prompts_backend(
     max_new_tokens: int,
     precision: str,
     num_gpus: int = 0,
+    attn_impl: str = "auto",
 ) -> Tuple[List[str], float, int]:
     import torch
     import torch.multiprocessing as mp
@@ -825,7 +883,7 @@ def _run_prompts_backend(
     t0 = time.time()
     if world_size <= 1:
         res = _eval_worker_single_gpu(
-            0, 1, prompts, model_path, hf_token, batch_size, max_new_tokens, precision, None
+            0, 1, prompts, model_path, hf_token, batch_size, max_new_tokens, precision, None, attn_impl=attn_impl
         )
         preds, total_gen_tokens = res
         return preds, time.time() - t0, total_gen_tokens
@@ -841,7 +899,7 @@ def _run_prompts_backend(
         for r in range(world_size):
             p_w = ctx.Process(
                 target=_eval_worker_single_gpu,
-                args=(r, world_size, shards[r], model_path, hf_token, batch_size, max_new_tokens, precision, shard_paths[r]),
+                args=(r, world_size, shards[r], model_path, hf_token, batch_size, max_new_tokens, precision, shard_paths[r], attn_impl),
             )
             p_w.start()
             procs.append(p_w)
@@ -876,13 +934,14 @@ def run_model_predictions(
     precision: str,
     seed: int,
     num_gpus: int = 0,
+    attn_impl: str = "auto",
 ) -> Tuple[List[str], float, int]:
     from transformers import AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(model_path, token=hf_token)
     prompts = _build_prompt_strings(probes, tools_by_name, all_tool_names, num_distractors, seed, tokenizer)
     del tokenizer
-    return _run_prompts_backend(prompts, model_path, hf_token, batch_size, max_new_tokens, precision, num_gpus)
+    return _run_prompts_backend(prompts, model_path, hf_token, batch_size, max_new_tokens, precision, num_gpus, attn_impl=attn_impl)
 
 
 def build_e2e_turn2_prompt_msgs(
@@ -949,6 +1008,7 @@ def run_e2e_multiturn_predictions(
     seed: int,
     strict_strings: bool = False,
     num_gpus: int = 0,
+    attn_impl: str = "auto",
 ) -> Tuple[List[str], float, int]:
     """True End-to-End multi-turn rollout: Turn-2 consumes the model's ACTUAL Turn-1 output."""
     from transformers import AutoTokenizer
@@ -963,7 +1023,7 @@ def run_e2e_multiturn_predictions(
     p1_probes = [probes[i] for i in p1_indices]
     print(f"[E2E Pass 1/3] Running {len(p1_probes):,} Turn-1 & single-turn probes...", flush=True)
     p1_prompts = _build_prompt_strings(p1_probes, tools_by_name, all_tool_names, num_distractors, seed, tokenizer)
-    p1_preds, dt1, tok1 = _run_prompts_backend(p1_prompts, model_path, hf_token, batch_size, max_new_tokens, precision, num_gpus)
+    p1_preds, dt1, tok1 = _run_prompts_backend(p1_prompts, model_path, hf_token, batch_size, max_new_tokens, precision, num_gpus, attn_impl=attn_impl)
     total_elapsed += dt1
     total_tokens += tok1
     t1_by_row: Dict[int, Tuple[Dict[str, Any], str]] = {}
@@ -987,7 +1047,7 @@ def run_e2e_multiturn_predictions(
     if mid_rows:
         print(f"[E2E Pass 2/3] Running {len(mid_rows):,} intermediate mt_2c summary turns...", flush=True)
         mid_prompts = _build_prompt_strings([x[1] for x in mid_rows], tools_by_name, all_tool_names, num_distractors, seed, tokenizer)
-        mid_preds, dt_m, tok_m = _run_prompts_backend(mid_prompts, model_path, hf_token, batch_size, max_new_tokens, precision, num_gpus)
+        mid_preds, dt_m, tok_m = _run_prompts_backend(mid_prompts, model_path, hf_token, batch_size, max_new_tokens, precision, num_gpus, attn_impl=attn_impl)
         total_elapsed += dt_m
         total_tokens += tok_m
         for (ridx, _), mpred in zip(mid_rows, mid_preds):
@@ -1010,7 +1070,7 @@ def run_e2e_multiturn_predictions(
     if p2_run_probes:
         print(f"[E2E Pass 3/3] Running {len(p2_run_probes):,} chained Turn-2 probes ({len(t2_indices) - len(p2_run_probes)} skipped due to Turn-1 fail)...", flush=True)
         p2_prompts = _build_prompt_strings(p2_run_probes, tools_by_name, all_tool_names, num_distractors, seed, tokenizer)
-        p2_preds, dt2, tok2 = _run_prompts_backend(p2_prompts, model_path, hf_token, batch_size, max_new_tokens, precision, num_gpus)
+        p2_preds, dt2, tok2 = _run_prompts_backend(p2_prompts, model_path, hf_token, batch_size, max_new_tokens, precision, num_gpus, attn_impl=attn_impl)
         total_elapsed += dt2
         total_tokens += tok2
         for idx, pr in zip(p2_run_indices, p2_preds):
@@ -1318,16 +1378,18 @@ def print_comparison(base_report_path: str, new_report: Dict[str, Any]) -> None:
         print(f"    {lg:<24s} | {bv:7.2f}% | {nv:9.2f}% | {sign}{delta:7.2f}%")
 
 
-def main() -> None:
+def build_eval_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Benchmark FunctionGemma on Hey-Function-Burmese eval.parquet")
+    parser.add_argument("--config", type=str, default=None, help="Optional YAML config file (CLI flags override YAML values).")
     parser.add_argument("--model_path", type=str, default=None, help="Local checkpoint path or Hugging Face model repo ID.")
     parser.add_argument("--eval_path", type=str, default=os.path.join(DATA_DIR, "eval.parquet"))
-    parser.add_argument("--max_samples", type=int, default=1000, help="Stratified rows to evaluate (0 = all 10,000).")
+    parser.add_argument("--max_samples", type=int, default=1000, help="Stratified rows to evaluate (0 = all 10,400).")
     parser.add_argument("--num_distractors", type=int, default=5, help="Number of distractor tools per prompt (5=standard, 15=hard, 95=all).")
     parser.add_argument("--batch_size", type=int, default=16)
     parser.add_argument("--num_gpus", type=int, default=0, help="GPUs for parallel eval (0 = auto-use all available GPUs, e.g. 2 on Kaggle 2x T4).")
     parser.add_argument("--max_new_tokens", type=int, default=256)
     parser.add_argument("--precision", type=str, choices=["auto", "bf16", "fp16", "fp32"], default="auto", help="auto uses bf16 on Ampere+ and fp32 on T4 (avoids Gemma 3 fp16 overflow).")
+    parser.add_argument("--attn_impl", type=str, choices=["auto", "sdpa", "eager"], default="auto", help="auto uses eager on float32/T4/CPU (avoids Gemma 3 sliding-window SDPA padding bug) and sdpa on Ampere+ bf16.")
     parser.add_argument("--strict_strings", action="store_true", help="Require exact whitespace inside string arguments.")
     parser.add_argument("--e2e_multiturn", action="store_true", help="True End-to-End multi-turn rollout (Turn-2 uses model's actual Turn-1 output, not gold history).")
     parser.add_argument("--output_dir", type=str, default="", help="Optional directory to save eval_report.json & eval_errors.jsonl.")
@@ -1336,7 +1398,21 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--self_test", action="store_true", help="Offline self-test of parser & scorer against gold eval.parquet.")
     parser.add_argument("--template", type=str, default=os.path.join(DATA_DIR, "chat_template.jinja"), help="Jinja template path for --self_test.")
-    args = parser.parse_args()
+    return parser
+
+
+def parse_eval_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
+    parser = build_eval_parser()
+    pre, _ = parser.parse_known_args(argv)
+    if pre.config:
+        valid_keys = {a.dest for a in parser._actions if a.dest not in ("help", "config")}
+        cfg = load_yaml_config(pre.config, valid_keys)
+        parser.set_defaults(**cfg)
+    return parser.parse_args(argv)
+
+
+def main() -> None:
+    args = parse_eval_args()
 
     global_tools, rows = load_eval_rows(args.eval_path, args.max_samples, args.seed)
     tools_by_name = {t["function"]["name"]: t for t in global_tools}
@@ -1366,13 +1442,13 @@ def main() -> None:
         preds, elapsed, gen_toks = run_e2e_multiturn_predictions(
             probes, tools_by_name, all_tool_names, args.model_path, args.hf_token,
             args.num_distractors, args.batch_size, args.max_new_tokens, args.precision, args.seed,
-            strict_strings=args.strict_strings, num_gpus=args.num_gpus,
+            strict_strings=args.strict_strings, num_gpus=args.num_gpus, attn_impl=args.attn_impl,
         )
     else:
         preds, elapsed, gen_toks = run_model_predictions(
             probes, tools_by_name, all_tool_names, args.model_path, args.hf_token,
             args.num_distractors, args.batch_size, args.max_new_tokens, args.precision, args.seed,
-            num_gpus=args.num_gpus,
+            num_gpus=args.num_gpus, attn_impl=args.attn_impl,
         )
     rep = score_and_report(
         probes, preds, elapsed, gen_toks, args.strict_strings, args.output_dir,
@@ -1382,6 +1458,7 @@ def main() -> None:
             "model_path": args.model_path,
             "rows": len(rows),
             "num_distractors": args.num_distractors,
+            "attn_impl": args.attn_impl,
         },
     )
     if args.compare:

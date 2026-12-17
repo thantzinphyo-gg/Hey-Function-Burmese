@@ -1,0 +1,27 @@
+{
+  "winner": "epoch_2",
+  "showdown": {
+    "epoch_1": {
+      "path": "./epoch_snapshots/epoch_1",
+      "e2e_1k_pass": 95.39,
+      "addon_400_pass": 92.56,
+      "xray_l1_unseen": 100.0,
+      "xray_l2_mutated": 100.0,
+      "xray_l3_traps": 100.0,
+      "xray_l5_zs_name": 90.0,
+      "xray_l5_zs_full": 40.0,
+      "composite_score": 95.26
+    },
+    "epoch_2": {
+      "path": "./epoch_snapshots/epoch_2",
+      "e2e_1k_pass": 97.43,
+      "addon_400_pass": 99.07,
+      "xray_l1_unseen": 100.0,
+      "xray_l2_mutated": 100.0,
+      "xray_l3_traps": 91.66666666666666,
+      "xray_l5_zs_name": 90.0,
+      "xray_l5_zs_full": 20.0,
+      "composite_score": 96.66
+    }
+  }
+}

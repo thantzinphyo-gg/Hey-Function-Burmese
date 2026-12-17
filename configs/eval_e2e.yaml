@@ -1,0 +1,16 @@
+# Hey-Function-270M v2 True End-to-End Evaluation Configuration
+# Usage:
+#   python evaluate.py --config configs/eval_e2e.yaml
+# Override any field via CLI flags (e.g. --num_distractors 15 --max_samples 1000)
+
+model_path: thantzinphyo/Hey-Function-270M
+eval_path: ./eval.parquet
+max_samples: 0
+num_distractors: 5
+batch_size: 16
+max_new_tokens: 256
+precision: auto
+attn_impl: auto
+e2e_multiturn: true
+output_dir: ./eval_v2_full10k_e2e
+seed: 42

@@ -494,6 +494,197 @@ def test_v12_loss_masking_with_all_augs_active():
     print("[PASS] test_v12_loss_masking_with_all_augs_1.0")
 
 
+def test_eval_precision_and_attn_routing():
+    """v1.2: Verify Gemma 3 numerically safe dtype + attention routing across T4, Ampere+, CPU, and overrides."""
+    # T4 (SM 7.5) with emulated bf16 -> native float32 + eager (avoids Gemma 3 SDPA left-pad NaN bug)
+    dt, attn = ev.resolve_eval_precision_and_attn("auto", "auto", use_cuda=True, compute_major=7, bf16_supported=True)
+    assert dt == torch.float32 and attn == "eager", f"T4 routing wrong: {(dt, attn)}"
+
+    # Ampere+ (SM 8.0+) -> native bfloat16 + sdpa
+    dt, attn = ev.resolve_eval_precision_and_attn("auto", "auto", use_cuda=True, compute_major=8, bf16_supported=True)
+    assert dt == torch.bfloat16 and attn == "sdpa", f"Ampere routing wrong: {(dt, attn)}"
+
+    # CPU -> float32 + eager
+    dt, attn = ev.resolve_eval_precision_and_attn("auto", "auto", use_cuda=False, compute_major=0, bf16_supported=False)
+    assert dt == torch.float32 and attn == "eager", f"CPU routing wrong: {(dt, attn)}"
+
+    # Explicit overrides respected
+    dt, attn = ev.resolve_eval_precision_and_attn("fp32", "sdpa", use_cuda=True, compute_major=8, bf16_supported=True)
+    assert dt == torch.float32 and attn == "sdpa"
+    dt, attn = ev.resolve_eval_precision_and_attn("bf16", "eager", use_cuda=True, compute_major=8, bf16_supported=True)
+    assert dt == torch.bfloat16 and attn == "eager"
+    print("[PASS] test_eval_precision_and_attn_routing")
+
+
+def test_token_length_sorting_roundtrip():
+    """v1.2: Prompts must sort by true token count (not char length) and restore original order exactly."""
+    class _SkewedTokenizer:
+        # Simulates Burmese UTF-8 producing more tokens per char than English
+        def encode(self, s, add_special_tokens=False):
+            return [1] * (len(s) * (3 if any(ord(c) > 127 for c in s) else 1))
+
+    prompts = [
+        "Short English prompt of 30 ch.",   # 30 chars -> 30 tokens
+        "မြန်မာစာတိုလေးပါ",               # 16 chars -> 48 tokens (fewer chars, MORE tokens!)
+        "Tiny",                             # 4 chars  -> 4 tokens
+        "A longer English prompt string here (40)",  # 40 chars -> 40 tokens
+    ]
+    order, sorted_prompts = ev.sort_prompts_by_token_length(prompts, _SkewedTokenizer())
+    # Expected token order: 4 ("Tiny") < 30 < 40 < 48 (Burmese!)
+    assert order == [2, 0, 3, 1], f"Expected token-length order [2, 0, 3, 1], got {order}"
+    restored = [""] * len(prompts)
+    for sp, op in enumerate(order):
+        restored[op] = sorted_prompts[sp]
+    assert restored == prompts
+    assert ev.sort_prompts_by_token_length([], _SkewedTokenizer()) == ([], [])
+    print("[PASS] test_token_length_sorting_roundtrip")
+
+
+def test_yaml_config_loading_and_cli_override():
+    """v1.2: YAML configs load cleanly, CLI flags override YAML defaults, and unknown keys raise ValueError."""
+    import tempfile
+
+    train_cfg = os.path.join(ROOT_DIR, "configs", "train_v2_2xT4.yaml")
+    eval_cfg = os.path.join(ROOT_DIR, "configs", "eval_e2e.yaml")
+    assert os.path.isfile(train_cfg), f"Missing {train_cfg}"
+    assert os.path.isfile(eval_cfg), f"Missing {eval_cfg}"
+
+    t_args = tr.parse_args(["--config", train_cfg, "--epochs", "1", "--batch_size", "4"])
+    assert t_args.epochs == 1, "CLI override failed for --epochs"
+    assert t_args.batch_size == 4, "CLI override failed for --batch_size"
+    assert t_args.grad_accum == 8, "YAML value not loaded for grad_accum"
+    assert t_args.tool_alias_prob == 0.20 and t_args.hard_neg_prob == 0.40 and t_args.max_distractors == 15
+
+    e_args = ev.parse_eval_args(["--config", eval_cfg, "--num_distractors", "15", "--max_samples", "1000"])
+    assert e_args.num_distractors == 15 and e_args.max_samples == 1000
+    assert e_args.e2e_multiturn is True and e_args.attn_impl == "auto"
+
+    # Unknown YAML key must raise ValueError (fail fast on typos)
+    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False, encoding="utf-8") as tf:
+        tf.write("epochs: 2\nnonexistent_typo_flag: 123\n")
+        bad_cfg_path = tf.name
+    try:
+        raised = False
+        try:
+            tr.parse_args(["--config", bad_cfg_path])
+        except ValueError:
+            raised = True
+        assert raised, "Unknown YAML key should raise ValueError!"
+    finally:
+        os.unlink(bad_cfg_path)
+    print("[PASS] test_yaml_config_loading_and_cli_override")
+
+
+def test_functiongemma_parser_edge_cases():
+    """Verify recursive parser handles nested dicts, arrays, booleans, floats, escaped braces/commas, and malformed calls."""
+    # Complex valid call with escaped commas/braces, bool, negative float, nested dict & array
+    raw_complex = (
+        "<start_function_call>call:complex_tool{"
+        "active:true,count:-3.5,items:[<escape>a,b<escape>,2,false],"
+        "meta:{note:<escape>hello {world}, မင်္ဂလာပါ<escape>,ok:null}"
+        "}<end_function_call><start_function_response>"
+    )
+    calls, mal, clean = ev.parse_functiongemma_calls(raw_complex)
+    assert not mal and len(calls) == 1
+    assert calls[0]["name"] == "complex_tool"
+    args = calls[0]["arguments"]
+    assert args["active"] is True and args["count"] == -3.5
+    assert args["items"] == ["a,b", 2, False]
+    assert args["meta"] == {"note": "hello {world}, မင်္ဂလာပါ", "ok": None}
+
+    # Unclosed / malformed call must be flagged malformed=True
+    raw_bad = "<start_function_call>call:set_alarm{time:<escape>07:00 AM<escape>"
+    calls_bad, mal_bad, _ = ev.parse_functiongemma_calls(raw_bad)
+    assert mal_bad is True and len(calls_bad) == 0
+
+    # Clean Burmese refusal / clarification (no call, not malformed)
+    raw_nc = "နှိုးစက်ကို ဘယ်အချိန် ထားပေးရမလဲ။<end_of_turn>"
+    calls_nc, mal_nc, clean_nc = ev.parse_functiongemma_calls(raw_nc)
+    assert not mal_nc and len(calls_nc) == 0 and "ဘယ်အချိန်" in clean_nc
+    print("[PASS] test_functiongemma_parser_edge_cases")
+
+
+def test_parallel_call_order_invariance_and_duplicate_tools():
+    """Verify parallel calls match order-invariantly and distinguish duplicate tool names with different args."""
+    gold = [
+        {"name": "control_smart_device", "arguments": {"device_name": "living room light", "action": "turn_on"}},
+        {"name": "control_smart_device", "arguments": {"device_name": "fan", "action": "turn_off"}},
+        {"name": "turn_on_wifi", "arguments": {}},
+    ]
+    pred_reordered = [gold[2], gold[1], gold[0]]
+    name_ok, full_ok = ev.calls_exact_match(pred_reordered, gold)
+    assert name_ok and full_ok
+
+    # Same duplicate tool names, one wrong arg -> name_ok=True, full_ok=False
+    pred_wrong_arg = [
+        gold[0],
+        {"name": "control_smart_device", "arguments": {"device_name": "fan", "action": "turn_on"}},
+        gold[2],
+    ]
+    name_ok2, full_ok2 = ev.calls_exact_match(pred_wrong_arg, gold)
+    assert name_ok2 and not full_ok2
+    print("[PASS] test_parallel_call_order_invariance_and_duplicate_tools")
+
+
+def test_e2e_mt2c_intermediate_failure_propagation():
+    """Verify mt_2c fails Turn-2 if intermediate Turn-1.5 summary emits a stray tool call or empty text."""
+    ms_2c = [
+        {"role": "developer", "content": "sys"},
+        {"role": "user", "content": "Check weather in Yangon"},
+        {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "get_weather", "arguments": {"location": "Yangon"}}}]},
+        {"role": "tool", "name": "get_weather", "content": {"location": "Yangon", "temperature_c": 32, "humidity_percent": 75}},
+        {"role": "assistant", "content": "Yangon is 32C."},
+        {"role": "user", "content": "Send that to Ko Min on Telegram"},
+        {"role": "assistant", "tool_calls": [{"type": "function", "function": {"name": "send_chat_message", "arguments": {"platform": "telegram", "recipient": "Ko Min", "message": "Yangon is 32C"}}}]},
+    ]
+    probes = ev.build_turn_probes([(0, "mt_2c", "en", ms_2c)])
+    p1, p2 = probes[0], probes[1]
+    t1_good = "<start_function_call>call:get_weather{location:<escape>Yangon<escape>}<end_function_call>"
+
+    # Stage 1.5 passes when Turn-1 matches
+    mid_prompt = ev.build_e2e_turn2_prompt_msgs(p1, t1_good, p2, mt_2c_mid_reply=None)
+    assert mid_prompt is not None and len(mid_prompt) == 4
+
+    # Stage 2 fails if intermediate summary erroneously fires a tool call
+    bad_mid = "<start_function_call>call:get_weather{location:<escape>Yangon<escape>}<end_function_call>"
+    assert ev.build_e2e_turn2_prompt_msgs(p1, t1_good, p2, mt_2c_mid_reply=bad_mid) is None
+
+    # Stage 2 succeeds with clean text summary and chains ACTUAL summary text (not gold)
+    chained = ev.build_e2e_turn2_prompt_msgs(p1, t1_good, p2, mt_2c_mid_reply="It is 32°C in Yangon right now.<end_of_turn>")
+    assert chained is not None and chained[4]["content"] == "It is 32°C in Yangon right now."
+    print("[PASS] test_e2e_mt2c_intermediate_failure_propagation")
+
+
+def test_all_22_grounding_specs_defined():
+    """Verify all 22 mt_2a tools in GROUNDING_SPEC have non-empty required fields and reject blank hallucinations."""
+    assert len(ev.GROUNDING_SPEC) == 22, f"Expected 22 tools in GROUNDING_SPEC, got {len(ev.GROUNDING_SPEC)}"
+    for tool_name, spec in ev.GROUNDING_SPEC.items():
+        req = spec["required"]
+        assert len(req) >= 1, f"{tool_name} has no required grounding fields!"
+        sample_payload = {k: "ZEBRA_UNIQUE_991" for k in req}
+        assert ev.check_summary_grounding(tool_name, sample_payload, "Result: ZEBRA_UNIQUE_991")
+        assert not ev.check_summary_grounding(tool_name, sample_payload, "Completely unrelated hallucinated text.")
+    print("[PASS] test_all_22_grounding_specs_defined")
+
+
+def test_all_configs_and_benchmarks_valid():
+    """Verify all shipped YAML configs and JSON benchmark reports parse cleanly with zero secrets."""
+    import glob, re, yaml
+
+    secret_re = re.compile(r"hf_[A-Za-z0-9]{15,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}")
+    cfg_files = sorted(glob.glob(os.path.join(ROOT_DIR, "configs", "*.yaml")))
+    assert len(cfg_files) >= 2, "Expected configs/train_v2_2xT4.yaml and configs/eval_e2e.yaml"
+    for p in cfg_files:
+        raw = open(p, encoding="utf-8").read()
+        assert not secret_re.search(raw), f"Secret leak detected in {p}"
+        assert isinstance(yaml.safe_load(raw), dict)
+    for p in sorted(glob.glob(os.path.join(ROOT_DIR, "benchmarks", "*.json"))):
+        raw = open(p, encoding="utf-8").read()
+        assert not secret_re.search(raw), f"Secret leak detected in {p}"
+        assert isinstance(json.loads(raw), dict)
+    print(f"[PASS] test_all_configs_and_benchmarks_valid ({len(cfg_files)} configs)")
+
+
 def main():
     test_pool_size_clamp_tiny_toolsets()
     test_unknown_tool_raises()
@@ -510,7 +701,15 @@ def main():
     test_stress_live_zero_ood_leakage()
     test_v12_aliasing_collision_free_and_worker_rng()
     test_v12_loss_masking_with_all_augs_active()
-    print("\nALL 15 UNIT & REGRESSION TESTS PASSED 100%!")
+    test_eval_precision_and_attn_routing()
+    test_token_length_sorting_roundtrip()
+    test_yaml_config_loading_and_cli_override()
+    test_functiongemma_parser_edge_cases()
+    test_parallel_call_order_invariance_and_duplicate_tools()
+    test_e2e_mt2c_intermediate_failure_propagation()
+    test_all_22_grounding_specs_defined()
+    test_all_configs_and_benchmarks_valid()
+    print("\nALL 23 UNIT & REGRESSION TESTS PASSED 100%!")
 
 
 if __name__ == "__main__":

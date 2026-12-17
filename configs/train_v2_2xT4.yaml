@@ -1,0 +1,32 @@
+# Hey-Function-270M v2 Training Configuration (2x Tesla T4 DDP, Global Batch = 32)
+# Usage:
+#   torchrun --standalone --nproc_per_node=2 train.py --config configs/train_v2_2xT4.yaml
+
+model_id: google/functiongemma-270m-it
+dataset_repo: thantzinphyo/Hey-Function-Burmese
+train_path: ./train.parquet
+eval_path: ./eval.parquet
+output_dir: ./functiongemma-270m-v2
+save_epoch_snapshots_dir: ./epoch_snapshots
+
+epochs: 2
+batch_size: 2
+grad_accum: 8
+eval_batch_size: 4
+precision: fp16
+learning_rate: 2.0e-5
+warmup_ratio: 0.03
+max_seq_length: 3072
+
+# v1.2 Robustness & Anti-Memorization Augmentations
+num_distractors: 6
+max_distractors: 15
+hard_neg_prob: 0.40
+tool_alias_prob: 0.20
+perturb_prob: 0.15
+
+eval_steps: 1000
+max_eval_samples: 2000
+logging_steps: 20
+resume_from_checkpoint: auto
+seed: 42

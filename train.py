@@ -949,17 +949,32 @@ def load_dataset_split(
 # [5/5] CLI & Main Execution
 # ==============================================================================
 
-def parse_args() -> argparse.Namespace:
+def load_yaml_config(config_path: str, valid_keys: set) -> Dict[str, Any]:
+    """Loads a YAML training config and fails fast on unknown keys."""
+    import yaml
+
+    with open(config_path, "r", encoding="utf-8") as fh:
+        cfg = yaml.safe_load(fh) or {}
+    if not isinstance(cfg, dict):
+        raise ValueError(f"YAML config must be a mapping (got {type(cfg).__name__}): {config_path}")
+    unknown = sorted(set(cfg.keys()) - valid_keys)
+    if unknown:
+        raise ValueError(f"Unknown config key(s) in {config_path}: {unknown}")
+    return cfg
+
+
+def build_train_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Fine-tune FunctionGemma on Hey-Function-Burmese (100,705 rows, DDP/Kaggle 2x T4 ready)")
+    parser.add_argument("--config", type=str, default=None, help="Optional YAML config file (CLI flags override YAML values).")
     parser.add_argument("--model_id", type=str, default="google/functiongemma-270m-it")
     parser.add_argument("--dataset_repo", type=str, default="thantzinphyo/Hey-Function-Burmese")
     parser.add_argument("--train_path", type=str, default=None, help="Path to train.parquet (or .jsonl.gz)")
     parser.add_argument("--eval_path", type=str, default=None, help="Path to eval.parquet (or .jsonl.gz)")
     parser.add_argument("--output_dir", type=str, default="./functiongemma-270m-burmese")
     parser.add_argument("--hf_token", type=str, default=os.getenv("HF_TOKEN", None))
-    parser.add_argument("--batch_size", type=int, default=4, help="Per-GPU train batch size (Kaggle 2x T4: 4 or 8).")
+    parser.add_argument("--batch_size", type=int, default=4, help="Per-GPU train batch size (Kaggle 2x T4: 2 with grad_accum 8 -> global 32).")
     parser.add_argument("--eval_batch_size", type=int, default=8, help="Per-GPU eval batch size.")
-    parser.add_argument("--grad_accum", type=int, default=8, help="Grad accum steps (Kaggle 2x T4: 4 with bs=4, or 2 with bs=8 -> global 32).")
+    parser.add_argument("--grad_accum", type=int, default=8, help="Grad accum steps (Kaggle 2x T4: 8 with bs=2 -> global 32).")
     parser.add_argument("--learning_rate", type=float, default=2e-5)
     parser.add_argument("--warmup_ratio", type=float, default=0.03)
     parser.add_argument("--max_seq_length", type=int, default=3072)
@@ -972,8 +987,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--logging_steps", type=int, default=20)
     parser.add_argument("--eval_steps", type=int, default=0, help="If >0 evaluate & save every N steps; otherwise per epoch.")
-    parser.add_argument("--max_eval_samples", type=int, default=0, help="Cap eval rows during training (e.g. 2000 for fast eval; 0 = all 10,000).")
-    parser.add_argument("--single_turn_only", action="store_true", help="Filter to the 85.5K single-turn subset only.")
+    parser.add_argument("--max_eval_samples", type=int, default=0, help="Cap eval rows during training (e.g. 2000 for fast eval; 0 = all 10,400).")
+    parser.add_argument("--single_turn_only", action="store_true", help="Filter to the single-turn subset only.")
     parser.add_argument("--precision", type=str, choices=["auto", "bf16", "fp16", "fp32"], default="auto")
     parser.add_argument("--attn_implementation", type=str, choices=["auto", "sdpa", "eager"], default="auto", help="auto uses sdpa on CUDA with graceful eager fallback.")
     parser.add_argument("--num_workers", type=int, default=-1, help="DataLoader workers (-1 = auto: 2 on Linux/Kaggle, 0 on Windows).")
@@ -981,7 +996,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--no_grad_ckpt", action="store_true", help="Disable gradient checkpointing for ~30%% extra speed if VRAM allows.")
     parser.add_argument("--resume_from_checkpoint", type=str, default=None, help="Path to checkpoint dir, or 'auto' to resume latest in output_dir.")
     parser.add_argument("--seed", type=int, default=42)
-    return parser.parse_args()
+    return parser
+
+
+def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
+    parser = build_train_parser()
+    pre, _ = parser.parse_known_args(argv)
+    if pre.config:
+        valid_keys = {a.dest for a in parser._actions if a.dest not in ("help", "config")}
+        cfg = load_yaml_config(pre.config, valid_keys)
+        parser.set_defaults(**cfg)
+    return parser.parse_args(argv)
 
 
 def main() -> None:
