@@ -4,7 +4,7 @@
 
 > Lightweight On-Device Burmese (Myanmar) & English Function-Calling Suite
 
-[Model (Hey-Function-270M)](https://huggingface.co/thantzinphyo/Hey-Function-270M) · [Dataset (Hey-Function-Burmese)](https://huggingface.co/datasets/thantzinphyo/Hey-Function-Burmese) · [Base Model (FunctionGemma-270M)](https://huggingface.co/google/functiongemma-270m-it) · [Ablation Study](./docs/ABLATION_STUDY.md)
+[Live Demo (WebGPU/WASM)](https://huggingface.co/spaces/thantzinphyo/Hey-Function-270M-Demo) · [Model (Hey-Function-270M)](https://huggingface.co/thantzinphyo/Hey-Function-270M) · [Dataset (Hey-Function-Burmese)](https://huggingface.co/datasets/thantzinphyo/Hey-Function-Burmese) · [Base Model (FunctionGemma-270M)](https://huggingface.co/google/functiongemma-270m-it) · [Ablation Study](./docs/ABLATION_STUDY.md)
 
 Open-source training, verification, and benchmarking suite for Hey-Function-270M — a 270M-parameter on-device function-calling model fine-tuned on 100,705 Burmese (Unicode), English, and Burmese–English code-switching examples across 96 real-world tools (Dataset v2.0).
 
